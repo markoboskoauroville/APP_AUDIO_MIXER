@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 7
+let VERSION = 8
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -100,6 +100,9 @@ struct Root: View {
             main
             if drawer && m.drawerOpen { Divider(); Drawer() }
         }.background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+        .onChange(of: m.drawerOpen) { _ in if drawer { DispatchQueue.main.async { m.fitWindow() } } }
+        .onChange(of: m.panelUnit?.id) { _ in if drawer { DispatchQueue.main.async { m.fitWindow() } } }
+        .onChange(of: m.panelStrip?.fx.count) { _ in if drawer { DispatchQueue.main.async { m.fitWindow() } } }
     }
     var main: some View {
         VStack(spacing: 0) {

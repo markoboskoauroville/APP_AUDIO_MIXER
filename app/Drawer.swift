@@ -62,14 +62,41 @@ struct Drawer: View {
             if let s = m.panelStrip { RackBig(s: s) } else { Text("Choose an app above, or click an effect in a strip.").font(.system(size: 12)).foregroundStyle(K.dim) }
             if let u = m.panelUnit, let vc = u.vc {
                 Divider()
-                ScrollView([.horizontal, .vertical]) {
-                    PluginHost(vc: vc).frame(width: u.viewSize.width, height: u.viewSize.height).id(u.id)
-                }
+                // v8: no scroll view around the plugin (its scroll bars did not work on a hosted plugin view): the plugin is shown
+                // whole, at its own size, and the window grows to hold it (Mixer.fitWindow).
+                PluginHost(vc: vc).frame(width: u.viewSize.width, height: u.viewSize.height).id(u.id)
             }
             Spacer(minLength: 0)
         }
         .padding(10)
-        .frame(width: max(420, min(1100, (m.panelUnit?.viewSize.width ?? 400) + 24)))
+        .frame(width: Mixer.drawerWidth(m.panelUnit))
         .background(K.bg)
+    }
+}
+
+extension Mixer {
+    static func drawerWidth(_ u: FXUnit?) -> CGFloat { max(420, (u?.viewSize.width ?? 400) + 24) }
+    /// The window is as wide as the strips plus the drawer, and as tall as the open plugin needs; never larger than the screen.
+    /// The top left corner stays where it is.
+    func fitWindow() {
+        guard let w = NSApp.windows.first(where: { $0.title == APP_NAME && $0.isVisible }) else { return }
+        let screen = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
+        var f = w.frame
+        let mainW = max(560, CGFloat(strips.count) * 92 + 40)
+        var nw = mainW, nh = f.height
+        if drawerOpen {
+            nw = mainW + 1 + Mixer.drawerWidth(panelUnit)
+            let rows = CGFloat(panelStrip?.fx.count ?? 0)
+            let need = 110 + rows * 37 + (panelUnit != nil ? (panelUnit!.viewSize.height + 24) : 0) + 30      // title bar, header, slots, plugin
+            nh = max(520, need)
+        } else { nh = max(520, min(f.height, 560)) }
+        nw = min(nw, screen.width); nh = min(nh, screen.height)
+        let top = f.maxY
+        f.size = NSSize(width: nw, height: nh)
+        f.origin.y = top - nh
+        if f.maxX > screen.maxX { f.origin.x = screen.maxX - nw }
+        if f.minY < screen.minY { f.origin.y = screen.minY }
+        if f.minX < screen.minX { f.origin.x = screen.minX }
+        w.setFrame(f, display: true, animate: true)
     }
 }
