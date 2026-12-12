@@ -46,7 +46,22 @@ final class Mixer: ObservableObject {
     /// another per-app mixer is running (SoundSource taps and replays every app through arkaudiod): two mixers double the sound,
     /// so while it runs this app holds NO taps and says so. (Found 12.12.2026: djay Pro was tapped by both.)
     @Published var conflict = ""
-    static let rivals = ["com.rogueamoeba.soundsource": "SoundSource"]
+    static let rivals = ["com.rogueamoeba.soundsource": "SoundSource", "com.rogueamoeba.audiohijack": "Audio Hijack",
+                         "com.rogueamoeba.Loopback": "Loopback", "com.bitgapp.eqmac": "eqMac", "com.bgmfirefox.BackgroundMusic": "Background Music"]
+    /// Marko, 12.12.2026: "add the button which says close all other audio processing, and then it will be only app which
+    /// is controlling output of this computer." Quits every other per-app sound processor we know, stops the router daemon
+    /// they leave behind, and switches off the Voice Engine's own duck (it now asks this mixer). Returns what it did.
+    @discardableResult func takeOver() -> [String] {
+        var did: [String] = []
+        for a in NSWorkspace.shared.runningApplications { if let n = Self.rivals[a.bundleIdentifier ?? ""] { a.terminate(); did.append("quit " + n) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2.0) {
+            for a in NSWorkspace.shared.runningApplications where Self.rivals[a.bundleIdentifier ?? ""] != nil { a.forceTerminate() }
+            let k = Process(); k.executableURL = URL(fileURLWithPath: "/usr/bin/killall"); k.arguments = ["arkaudiod"]; try? k.run()
+        }
+        CFPreferencesSetAppValue("duckOthers" as CFString, kCFBooleanFalse, "community.auroville.voiceengine" as CFString)
+        CFPreferencesAppSynchronize("community.auroville.voiceengine" as CFString); did.append("Voice Engine: its own duck off")
+        return did
+    }
     static let routers: Set<String> = ["arkaudiod", "coreaudiod", "audiomxd", "AirPlayXPCHelper"]
     var duckExceptPids: Set<pid_t> = []
     var duckExceptNames: [String] = []

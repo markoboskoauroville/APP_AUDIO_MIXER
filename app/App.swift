@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 2
+let VERSION = 3
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -98,6 +98,7 @@ struct Root: View {
                 Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
                     Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
                 }.fixedSize()
+                Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
                 Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
                 GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }
                 QuitX()

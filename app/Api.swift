@@ -99,6 +99,7 @@ final class Api {
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (off) ... +6",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
                          "POST /unduck": "the apps come back",
+                         "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state, permission text"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/status"):
@@ -113,6 +114,7 @@ final class Api {
                    seconds: (r.body["seconds"] as? NSNumber)?.doubleValue ?? 90)
             return json(["ok": true, "duck_db": Double(m.duckDb), "ducked": m.strips.filter { m.ducked($0) }.map { $0.name }])
         case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
+        case ("POST", "/takeover"): return json(["ok": true, "did": m.takeOver()])
         default: return fail("unknown route; GET / lists them", 404)
         }
     }
