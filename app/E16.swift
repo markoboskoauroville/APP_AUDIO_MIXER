@@ -94,7 +94,8 @@ final class E16Link: ObservableObject {
             if down, note < m.strips.count, note < 16 {
                 let s = m.strips[note]
                 if s.mute { m.set(s, mute: false) }
-                m.glide(s, to: abs(m.glideTarget(s)) < 0.05 ? -60 : 0, quick: false)
+                // v13: "at zero" means within 1 dB of it: after a turn a fader stood at -0.5 or +0.5 and the push only crept to 0
+                m.glide(s, to: abs(m.glideTarget(s)) <= 1.0 ? -60 : 0, quick: false)
             }
         }
     }
