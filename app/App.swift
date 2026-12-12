@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 16
+let VERSION = 17
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -88,7 +88,7 @@ struct StripView: View {
                     .frame(width: 74, height: 34)
                     .background(s.mute ? Color(white: 0.28) : tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(s.mute ? Color(white: 0.55) : .white)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).pressHover()
                 .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on." : "\(s.name): click to switch the channel off.") : s.error)
         }
         .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6))
@@ -96,22 +96,26 @@ struct StripView: View {
     }
 }
 
+/// The one mixer view (v17): the same Root is the panel under the menu-bar icon (inWindow false) and the detached window
+/// (inWindow true, with the plugin drawer). Never a second copy.
 struct Root: View {
     @ObservedObject var m = Mixer.shared
-    var drawer = true
+    @ObservedObject var shell = Shell.shared
+    var inWindow = true
     var body: some View {
         HStack(spacing: 0) {
             main
-            if drawer && m.drawerOpen { Divider(); Drawer() }
+            if inWindow && m.drawerOpen { Divider(); Drawer() }
         }.background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
-        .onChange(of: m.drawerOpen) { _ in if drawer { DispatchQueue.main.async { m.fitWindow() } } }
-        .onChange(of: m.panelUnit?.id) { _ in if drawer { DispatchQueue.main.async { m.fitWindow() } } }
-        .onChange(of: m.panelStrip?.fx.count) { _ in if drawer { DispatchQueue.main.async { m.fitWindow() } } }
+        .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
+        .onChange(of: m.panelUnit?.id) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
+        .onChange(of: m.panelStrip?.fx.count) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
     }
     var main: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("Application Audio Mixer").font(.system(size: 13, weight: .semibold)); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+                // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
+                Text(Shell.title).font(.system(size: 13, weight: .semibold)).help(APP_NAME); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
                 if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange) }
                 Spacer()
                 Text("Duck depth").font(.system(size: 11)).foregroundStyle(K.dim)
@@ -119,12 +123,20 @@ struct Root: View {
                     Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
                 }.fixedSize()
                 DefaultOutMenu()
-                E16Button()
+                E16Button().pressHover()
                 Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
                 Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
-                Button { m.drawerOpen.toggle() } label: { Image(systemName: "sidebar.right") }.buttonStyle(.plain).help("Plugin panel: Mantra PatchWork and the plugin you work on")
-                GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }
-                QuitX()
+                // the plugin drawer needs the window: from the menu-bar panel this button detaches and opens it
+                HeadIcon(symbol: "sidebar.right", tint: inWindow && m.drawerOpen ? .orange : .white,
+                         help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { if inWindow { m.drawerOpen.toggle() } else { m.drawerOpen = true } }
+                if inWindow {
+                    TopButton()
+                    HeadIcon(symbol: "menubar.arrow.up.rectangle", help: "Attach to menu bar", id: "attach") { shell.attach() }
+                } else {
+                    HeadIcon(symbol: "macwindow.on.rectangle", help: "Detach: the mixer in its own window", id: "detach") { shell.detach() }
+                }
+                GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }.pressHover()
+                QuitX().pressHover()
             }.padding(.horizontal, 12).padding(.vertical, 7)
             if !m.conflict.isEmpty { Text(m.conflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
@@ -143,30 +155,25 @@ struct Root: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var item: NSStatusItem?
-    let pop = NSPopover()
     func applicationDidFinishLaunching(_ n: Notification) {
         Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
-        // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource")
-        let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let img = NSImage(systemSymbolName: "speaker.wave.2.circle.fill", accessibilityDescription: "Application Audio Mixer")
-        img?.isTemplate = true
-        it.button?.image = img; it.button?.target = self; it.button?.action = #selector(togglePop)
-        item = it
-        pop.behavior = .transient
-        pop.contentViewController = NSHostingController(rootView: Root(drawer: false).frame(width: 640, height: 500))
+        // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
+        // v17 detachable into its own window (Detach.swift)
+        Shell.shared.start()
     }
-    @objc func togglePop() {
-        guard let b = item?.button else { return }
-        if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+    /// a click on the Dock icon shows the mixer's window, as the window of v16 did
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { Shell.shared.detach() }
+        return true
     }
-    func applicationWillTerminate(_ n: Notification) { E16Link.shared.disconnect(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { Shell.shared.willQuit(); E16Link.shared.disconnect(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 
 @main struct AppAudioMixer: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var d
-    var body: some Scene { WindowGroup(APP_NAME) { Root() }.defaultSize(width: 760, height: 520) }
+    // v17: no SwiftUI window; the one window is Shell's (detached mixer), the panel is the menu-bar popover
+    var body: some Scene { Settings { EmptyView() } }
 }
 
 /// "E16": green = the OXI E16 controls this mixer and shows its colours; amber = switched on, the E16 is not there; grey = off.

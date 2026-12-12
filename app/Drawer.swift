@@ -57,7 +57,7 @@ struct Drawer: View {
                     ForEach(m.strips) { s in Text(s.name).tag(s.id) }
                 }.labelsHidden().frame(width: 170)
                 Spacer()
-                Button { m.drawerOpen = false } label: { Image(systemName: "sidebar.right") }.buttonStyle(.plain).help("Close the panel")
+                HeadIcon(symbol: "sidebar.right", tint: .orange, help: "Close the panel", id: "drawer-close") { m.drawerOpen = false }
             }
             if let s = m.panelStrip { RackBig(s: s) } else { Text("Choose an app above, or click an effect in a strip.").font(.system(size: 12)).foregroundStyle(K.dim) }
             if let u = m.panelUnit, let vc = u.vc {
@@ -80,7 +80,7 @@ extension Mixer {
     /// The window is as wide as the strips plus the drawer, and as tall as the open plugin needs; never larger than the screen.
     /// The top left corner stays where it is.
     func fitWindow() {
-        guard let w = NSApp.windows.first(where: { $0.title == APP_NAME && $0.isVisible }) else { return }
+        guard let w = Shell.shared.window, w.isVisible else { return }
         let screen = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
         var f = w.frame
         let mainW = max(560, CGFloat(strips.count) * 92 + 40)

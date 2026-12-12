@@ -106,10 +106,17 @@ final class Api {
                          "GET /effects": "every Audio Unit effect on this Mac",
                          "POST /fx": "{app, add?: effect name} or {app, index, do: open|bypass|remove}  the rack of one app",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
-                         "GET /status": "version, duck state, permission text"])
+                         "GET /status": "version, duck state, permission text, window {detached, top}",
+                         "POST /window": "{detached?: bool, top?: bool}  the mixer in its own window or in the menu bar; TOP keeps the window above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/status"):
-            return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count])
+            return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
+                         "window": ["detached": Shell.shared.detached, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any]])
+        case ("POST", "/window"):
+            let sh = Shell.shared
+            if let d = r.body["detached"] as? Bool { if d { sh.detach() } else { sh.attach(showPanel: false) } }
+            if let t = r.body["top"] as? Bool { sh.setOnTop(t) }
+            return json(["ok": true, "detached": sh.detached, "top": sh.onTop])
         case ("POST", "/set"):
             guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
             m.set(s, db: (r.body["db"] as? NSNumber)?.floatValue, mute: r.body["mute"] as? Bool)

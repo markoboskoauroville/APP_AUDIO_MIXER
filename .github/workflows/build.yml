@@ -13,6 +13,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: One title only
+        run: ./check_one_title.sh
       - name: Build
         run: SIGN=- NO_INSTALL=1 ./build.sh
       - name: Pack
