@@ -24,7 +24,8 @@ final class Strip: ObservableObject, Identifiable {
     @Published var db: Float       // the fader, -60 (off) ... +6
     @Published var mute = false
     @Published var sounding = false
-    @Published var meterL: Float = 0, meterR: Float = 0     // 0...1, for the screen
+    @Published var meterL: Float = 0                        // 0...1, for the screen
+    @Published var meterR: Float = 0
     @Published var error = ""
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
