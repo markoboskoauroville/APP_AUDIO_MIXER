@@ -40,12 +40,15 @@ final class Strip: ObservableObject, Identifiable {
     var procID: AudioDeviceIOProcID?
     var builtFor: [AudioObjectID] = [], builtOut = ""
     var lastSound = Date.distantPast
-    init(id: String, name: String, icon: NSImage?, db: Float) { self.id = id; self.name = name; self.icon = icon; self.db = db }
+    @Published var outUID: String           // "" = the Mac's default output; else the UID of the strip's own device (v16)
+    init(id: String, name: String, icon: NSImage?, db: Float) { self.id = id; self.name = name; self.icon = icon; self.db = db; self.outUID = UserDefaults.standard.string(forKey: "out." + id) ?? "" }
 }
 
 final class Mixer: ObservableObject {
     static let shared = Mixer()
     @Published var strips: [Strip] = []
+    @Published var outs: [OutDev] = []          // every device that can play (v16)
+    @Published var defaultOut = ""              // the UID of the Mac's default output
     @Published var duckDb: Float = 0            // 0 = no duck; negative while someone speaks
     @Published var duckDepth: Float = UserDefaults.standard.object(forKey: "duckDepth") as? Float ?? -30
     @Published var permission = ""
@@ -189,6 +192,7 @@ final class Mixer: ObservableObject {
             g.objs.append(o); g.pids.append(pid); g.running = g.running || out
             groups[own.id] = g
         }
+        refreshOuts()
         let out = Self.defaultOutputUID()
         var changed = false
         for (id, g) in groups {
@@ -202,7 +206,8 @@ final class Mixer: ObservableObject {
             strip.pids = g.pids
             if strip.sounding != g.running { strip.sounding = g.running }
             let objs = g.objs.sorted()
-            if objs != strip.builtFor || out != strip.builtOut { teardown(strip); strip.objects = objs; build(strip, out) }
+            let want = outFor(strip, out)
+            if objs != strip.builtFor || want != strip.builtOut { teardown(strip); strip.objects = objs; build(strip, want) }
         }
         for s in strips where groups[s.id] == nil {
             if s.sounding { s.sounding = false }
@@ -260,7 +265,7 @@ final class Mixer: ObservableObject {
         if !permission.isEmpty { permission = "" }
     }
     private func fail(_ s: Strip, _ why: String) {
-        teardown(s); s.builtFor = s.objects; s.builtOut = Self.defaultOutputUID()       // not tried again until something changes
+        teardown(s); s.builtFor = s.objects; s.builtOut = outFor(s, Self.defaultOutputUID())       // not tried again until something changes
         s.error = why
         permission = "A tap was refused. Allow this app under System Settings, Privacy & Security, Screen & System Audio Recording (System Audio Recording Only)."
     }
