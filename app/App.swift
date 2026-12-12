@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 9
+let VERSION = 10
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -78,14 +78,16 @@ struct StripView: View {
                 HStack(spacing: 2) { Meter(v: s.meterL); Meter(v: s.meterR) }.padding(.vertical, 17)
                 Fader(db: Binding(get: { s.db }, set: { m.set(s, db: $0) }), tint: tint).frame(width: 40)
             }.frame(maxHeight: .infinity)
-            Button { m.set(s, mute: !s.mute) } label: {
-                Text("MUTE").font(.system(size: 10, weight: .bold)).frame(width: 58, height: 24)
-                    .background(s.mute ? Color.red : K.well, in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(s.mute ? .white : K.dim)
-            }.buttonStyle(.plain)
             Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
-            Text(s.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
-                .frame(width: 74, height: 34).background(tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                .help(s.error.isEmpty ? s.name : s.error)
+            // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
+            // a click greys it out and the channel is silent; a click again brings it back.
+            Button { m.set(s, mute: !s.mute) } label: {
+                Text(s.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+                    .frame(width: 74, height: 34)
+                    .background(s.mute ? Color(white: 0.28) : tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(s.mute ? Color(white: 0.55) : .white)
+            }.buttonStyle(.plain)
+                .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on." : "\(s.name): click to switch the channel off.") : s.error)
         }
         .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
