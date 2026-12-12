@@ -43,6 +43,11 @@ final class Mixer: ObservableObject {
     @Published var duckDb: Float = 0            // 0 = no duck; negative while someone speaks
     @Published var duckDepth: Float = UserDefaults.standard.object(forKey: "duckDepth") as? Float ?? -30
     @Published var permission = ""
+    /// another per-app mixer is running (SoundSource taps and replays every app through arkaudiod): two mixers double the sound,
+    /// so while it runs this app holds NO taps and says so. (Found 12.12.2026: djay Pro was tapped by both.)
+    @Published var conflict = ""
+    static let rivals = ["com.rogueamoeba.soundsource": "SoundSource"]
+    static let routers: Set<String> = ["arkaudiod", "coreaudiod", "audiomxd", "AirPlayXPCHelper"]
     var duckExceptPids: Set<pid_t> = []
     var duckExceptNames: [String] = []
     var duckUntil = Date.distantPast
@@ -145,9 +150,14 @@ final class Mixer: ObservableObject {
 
     func scan() {
         let me = getpid()
+        let rival = NSWorkspace.shared.runningApplications.compactMap { Self.rivals[$0.bundleIdentifier ?? ""] }.first
+        let c = rival.map { "\($0) is running. It is a per-app mixer too: two mixers double the sound. Quit \($0) and this mixer takes over; until then it holds no taps." } ?? ""
+        if c != conflict { conflict = c }
+        if rival != nil { for s in strips where s.tapID != kAudioObjectUnknown { teardown(s); s.builtFor = [] }; return }
         var groups: [String: (name: String, icon: NSImage?, objs: [AudioObjectID], pids: [pid_t], running: Bool)] = [:]
         for o in Self.processObjects() {
             guard let pid = Self.sys(o, kAudioProcessPropertyPID, pid_t(0)), pid != me, pid > 0 else { continue }
+            if Self.routers.contains(Self.procName(pid)) { continue }      // a router daemon is never a strip
             let out = (Self.sys(o, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0
             let own = Self.owner(pid)
             var g = groups[own.id] ?? (own.name, own.icon, [], [], false)

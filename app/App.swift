@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 1
+let VERSION = 2
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -102,6 +102,7 @@ struct Root: View {
                 GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }
                 QuitX()
             }.padding(.horizontal, 12).padding(.vertical, 7)
+            if !m.conflict.isEmpty { Text(m.conflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
             if m.strips.isEmpty {
                 Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
