@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 18
+let VERSION = 19
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -115,7 +115,12 @@ struct Root: View {
     var title: some View {
         HStack(spacing: 12) {
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
-            Text(Shell.title).font(.system(size: 13, weight: .semibold)).help(APP_NAME); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+            HStack(spacing: 6) {
+                if !inWindow { Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(K.dim) }
+                Text(Shell.title).font(.system(size: 13, weight: .semibold)); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+            }
+            .padding(.horizontal, 4).padding(.vertical, 3)
+            .overlay(DragOut(tip: inWindow ? "\(APP_NAME). Drag to move the window." : "\(APP_NAME). Drag away from the menu bar to detach."))
             if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange) }
         }.fixedSize()
     }

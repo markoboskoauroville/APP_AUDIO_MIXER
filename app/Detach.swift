@@ -59,7 +59,8 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     }
 
     @objc func click() {
-        if detached { showWindow(); return }
+        // v19: after the status item's own mouse tracking, else a minimized window stayed in the Dock (seen on v18)
+        if detached { DispatchQueue.main.async { self.showWindow() }; return }
         guard let b = item?.button else { return }
         if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
     }
@@ -91,9 +92,9 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     func showWindow() {
         let w = makeWindow()
         w.level = onTop ? .floating : .normal
+        NSApp.activate(ignoringOtherApps: true)
         if w.isMiniaturized { w.deminiaturize(nil) }
         w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         enforceOneTitle(); DispatchQueue.main.async { self.enforceOneTitle() }
     }
 
@@ -141,6 +142,29 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         return w
     }
     func popoverDidDetach(_ p: NSPopover) { setDetached(true); DispatchQueue.main.async { self.enforceOneTitle() } }
+    /// the panel closed in the middle of a drag-out: the window that follows the pointer comes forward
+    func popoverDidClose(_ n: Notification) { if dragging { dragging = false; showWindow() } }
+
+    // MARK: v19 drag-out. AppKit's own popover detach never started on the SwiftUI panel (v18: dragging its background only
+    // closed it), so the title "AAM" is a grip: dragged more than 6 pt, the window appears under the pointer and follows it;
+    // let go = detached. In the window the same grip moves the window.
+    private var dragging = false
+    private let grab = NSPoint(x: 40, y: 50)                      // where the pointer holds the window, from its top left
+    func beginDragOut(at p: NSPoint) {
+        dragging = true
+        setDetached(true)
+        let w = makeWindow()
+        w.level = onTop ? .floating : .normal
+        w.setFrameTopLeftPoint(NSPoint(x: p.x - grab.x, y: p.y + grab.y))
+        w.orderFront(nil); enforceOneTitle()
+    }
+    func dragOut(to p: NSPoint) { window?.setFrameTopLeftPoint(NSPoint(x: p.x - grab.x, y: p.y + grab.y)) }
+    func endDragOut() {
+        dragging = false
+        if pop.isShown { pop.performClose(nil) }
+        showWindow()
+        window?.saveFrame(usingName: Shell.frameName)
+    }
 
     // MARK: NSWindowDelegate
     func windowShouldClose(_ s: NSWindow) -> Bool { attach(showPanel: false); return false }   // red circle = back to the menu bar
@@ -197,5 +221,33 @@ struct TopButton: View {
         }.buttonStyle(.plain).pressHover()
         .help(shell.onTop ? "The window stays above every other window. Click: a normal window." : "Keep the window above every other window")
         .accessibilityLabel("Top").accessibilityIdentifier("top").accessibilityValue(shell.onTop ? "on" : "off")
+    }
+}
+
+/// the grip under the title "AAM": drag it away from the menu bar to detach; in the window it moves the window
+struct DragOut: NSViewRepresentable {
+    let tip: String
+    func makeNSView(context: Context) -> DragOutView { let v = DragOutView(); v.toolTip = tip; return v }
+    func updateNSView(_ v: DragOutView, context: Context) { v.toolTip = tip }
+}
+final class DragOutView: NSView {
+    private var start: NSPoint?
+    private var moving = false
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func mouseDown(with e: NSEvent) {
+        if let w = window, w.identifier?.rawValue == Shell.windowID { w.performDrag(with: e); return }
+        start = NSEvent.mouseLocation; moving = false
+    }
+    override func mouseDragged(with e: NSEvent) {
+        guard let s = start else { return }
+        let p = NSEvent.mouseLocation
+        if !moving, hypot(p.x - s.x, p.y - s.y) > 6 { moving = true; NSCursor.closedHand.set(); Shell.shared.beginDragOut(at: p) }
+        if moving { Shell.shared.dragOut(to: p) }
+    }
+    override func mouseUp(with e: NSEvent) {
+        if moving { Shell.shared.endDragOut() }
+        start = nil; moving = false
     }
 }
