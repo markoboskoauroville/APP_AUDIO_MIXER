@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 3
+let VERSION = 4
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -68,6 +68,7 @@ struct StripView: View {
                 .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
             Text(s.db <= -59.5 ? "off" : String(format: "%+.1f", s.db)).font(.system(size: 11, weight: .medium).monospacedDigit())
                 .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
+            RackView(s: s, tint: tint)
             HStack(spacing: 5) {
                 HStack(spacing: 2) { Meter(v: s.meterL); Meter(v: s.meterR) }.padding(.vertical, 17)
                 Fader(db: Binding(get: { s.db }, set: { m.set(s, db: $0) }), tint: tint).frame(width: 40)
@@ -115,12 +116,28 @@ struct Root: View {
                 }
             }
         }
-        .background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 440)
+        .background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ n: Notification) { Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart() }
+    var item: NSStatusItem?
+    let pop = NSPopover()
+    func applicationDidFinishLaunching(_ n: Notification) {
+        Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart()
+        // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource")
+        let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let img = NSImage(systemSymbolName: "speaker.wave.2.circle.fill", accessibilityDescription: "Application Audio Mixer")
+        img?.isTemplate = true
+        it.button?.image = img; it.button?.target = self; it.button?.action = #selector(togglePop)
+        item = it
+        pop.behavior = .transient
+        pop.contentViewController = NSHostingController(rootView: Root().frame(width: 640, height: 500))
+    }
+    @objc func togglePop() {
+        guard let b = item?.button else { return }
+        if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+    }
     func applicationWillTerminate(_ n: Notification) { Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }

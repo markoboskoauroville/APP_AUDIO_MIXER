@@ -88,7 +88,8 @@ final class Api {
     private func strip(_ s: Strip) -> [String: Any] {
         let m = Mixer.shared
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
-                "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.error]
+                "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.error,
+                "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass] as [String: Any] }]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
@@ -99,6 +100,8 @@ final class Api {
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (off) ... +6",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
                          "POST /unduck": "the apps come back",
+                         "GET /effects": "every Audio Unit effect on this Mac",
+                         "POST /fx": "{app, add?: effect name} or {app, index, do: open|bypass|remove}  the rack of one app",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state, permission text"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
@@ -114,6 +117,19 @@ final class Api {
                    seconds: (r.body["seconds"] as? NSNumber)?.doubleValue ?? 90)
             return json(["ok": true, "duck_db": Double(m.duckDb), "ducked": m.strips.filter { m.ducked($0) }.map { $0.name }])
         case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
+        case ("GET", "/effects"): return json(["effects": Mixer.fxList.map { ["name": $0.name, "maker": $0.manufacturerName] }])
+        case ("POST", "/fx"):
+            guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
+            if let a = r.body["add"] as? String {
+                guard let c = Mixer.findEffect(a) else { return fail("no such effect; GET /effects lists them", 404) }
+                m.addEffect(s, c)
+            }
+            let i = (r.body["index"] as? NSNumber)?.intValue ?? -1
+            if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
+                let u = s.fx[i]
+                if act == "remove" { m.removeEffect(s, u) } else if act == "bypass" { m.toggleBypass(s, u) } else if act == "open" { m.openEffect(s, u) }
+            }
+            return json(["ok": true, "app": strip(s)])
         case ("POST", "/takeover"): return json(["ok": true, "did": m.takeOver()])
         default: return fail("unknown route; GET / lists them", 404)
         }

@@ -15,6 +15,7 @@ final class DSP {
     var cur: Float = 1             // linear gain now (ramped)
     var peakL: Float = 0, peakR: Float = 0
     var step: Float = 1.0 / 2400   // per frame: full travel in 50 ms at 48 kHz
+    var chain: FXChain?            // the app's effect rack (Rack.swift); nil = straight through
 }
 
 final class Strip: ObservableObject, Identifiable {
@@ -27,6 +28,8 @@ final class Strip: ObservableObject, Identifiable {
     @Published var meterL: Float = 0                        // 0...1, for the screen
     @Published var meterR: Float = 0
     @Published var error = ""
+    @Published var fx: [FXUnit] = []        // the rack, in order
+    var rate: Double = 48000
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
     let dsp = DSP()
@@ -186,7 +189,7 @@ final class Mixer: ObservableObject {
             if s == nil {
                 guard g.running else { continue }                 // a strip appears when the app first makes sound
                 let st = Strip(id: id, name: g.name, icon: g.icon, db: UserDefaults.standard.object(forKey: "db." + id) as? Float ?? 0)
-                strips.append(st); s = st; changed = true
+                strips.append(st); s = st; changed = true; restoreRack(st)
             }
             guard let strip = s else { continue }
             strip.pids = g.pids
@@ -226,10 +229,13 @@ final class Mixer: ObservableObject {
         var rate = Float64(48000), rsz = UInt32(MemoryLayout<Float64>.size)
         var ra = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         if AudioObjectGetPropertyData(a, &ra, 0, nil, &rsz, &rate) != noErr || rate <= 0 { rate = 48000 }
+        if s.rate != rate { s.rate = rate; if !s.fx.isEmpty { prepare(s) } }
         let d = s.dsp
         d.step = 1 / Float(rate * 0.05); d.target = effective(s); d.cur = d.target
         var p: AudioDeviceIOProcID?
-        st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in Mixer.render(d, inData, outData) }
+        st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in
+            if let c = d.chain { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
+        }
         guard st == noErr, let pp = p else { fail(s, "no IOProc (\(st))"); return }
         s.procID = pp
         st = AudioDeviceStart(a, pp)
@@ -290,5 +296,46 @@ final class Mixer: ObservableObject {
             }
         }
         g.peakL = pl; g.peakR = ch > 1 ? pr : pl
+    }
+    /// the same with a rack: tap -> two plain channels (meter here) -> the effects -> fader -> speakers
+    static func renderFX(_ g: DSP, _ c: FXChain, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
+        let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
+        let outs = UnsafeMutableAudioBufferListPointer(outData)
+        var frames = 0
+        for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
+        guard frames > 0, frames <= FXChain.cap else { render(g, inData, outData); return }
+        var ch = 0
+        var pl = g.peakL, pr = g.peakR
+        for b in ins {
+            guard let src = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let st = max(1, Int(b.mNumberChannels)), sf = min(frames, Int(b.mDataByteSize) / (4 * st))
+            for k in 0..<st where ch < 2 {
+                let dst = ch == 0 ? c.a0 : c.a1
+                var pk: Float = 0
+                for i in 0..<sf { let x = src[i * st + k]; dst[i] = x; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
+                if sf < frames { for i in sf..<frames { dst[i] = 0 } }
+                if ch == 0 { if pk > pl { pl = pk } } else { if pk > pr { pr = pk } }
+                ch += 1
+            }
+        }
+        if ch == 0 { for i in 0..<frames { c.a0[i] = 0; c.a1[i] = 0 } } else if ch == 1 { for i in 0..<frames { c.a1[i] = c.a0[i] }; pr = pl }
+        g.peakL = pl; g.peakR = pr
+        c.run(frames)
+        let g0 = g.cur, target = g.target
+        var g1 = g0
+        if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
+        g.cur = g1
+        var oc = 0
+        for b in outs {
+            guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let n = max(1, Int(b.mNumberChannels)); let fr = min(frames, Int(b.mDataByteSize) / (4 * n))
+            for k in 0..<n {
+                if oc < 2 {
+                    let src = oc == 0 ? c.res0 : c.res1
+                    for i in 0..<fr { d[i * n + k] = src[i] * (g0 + (g1 - g0) * Float(i) / Float(frames)) }
+                } else { for i in 0..<fr { d[i * n + k] = 0 } }
+                oc += 1
+            }
+        }
     }
 }
