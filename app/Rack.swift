@@ -13,55 +13,63 @@ final class FXUnit: ObservableObject, Identifiable {
     let id = UUID()
     let desc: AudioComponentDescription
     let name: String
-    let au: AUAudioUnit
+    let av: AVAudioUnit
+    var au: AUAudioUnit { av.auAudioUnit }        // the window and the settings
+    var unit: AudioUnit { av.audioUnit }          // the render side (plain AudioUnitRender: the bridge's pull block gave -10876, 12.12.2026)
+    let input = FXInput()
+    var inited = false
     var window: NSWindow?
     @Published var bypass = false
-    init(desc: AudioComponentDescription, name: String, au: AUAudioUnit) { self.desc = desc; self.name = name; self.au = au }
+    init(desc: AudioComponentDescription, name: String, av: AVAudioUnit) { self.desc = desc; self.name = name; self.av = av }
     var short: String {
         let n = name.components(separatedBy: ": ").last ?? name
         return n.replacingOccurrences(of: "BC ", with: "")
     }
 }
 
+/// where an effect takes its input from: the chain points these at the buffers before each render
+final class FXInput { var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>? }
+let fxInputProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
+    guard let io = ioData else { return noErr }
+    let inp = Unmanaged<FXInput>.fromOpaque(refCon).takeUnretainedValue()
+    let l = UnsafeMutableAudioBufferListPointer(io)
+    let bytes = Int(frames) * 4
+    for c in 0..<min(2, l.count) {
+        guard let s = c == 0 ? inp.in0 : inp.in1 else { continue }
+        if let p = l[c].mData { memcpy(p, s, bytes) } else { l[c].mData = UnsafeMutableRawPointer(s) }
+        l[c].mDataByteSize = UInt32(bytes)
+    }
+    return noErr
+}
+
 /// what the audio thread runs: the render blocks in order and two pairs of buffers it plays ping-pong with. No allocation.
 final class FXChain {
     static let cap = 8192
-    let blocks: [AURenderBlock]
+    let units: [AudioUnit]
+    let inputs: [FXInput]
     let a0: UnsafeMutablePointer<Float>, a1: UnsafeMutablePointer<Float>, b0: UnsafeMutablePointer<Float>, b1: UnsafeMutablePointer<Float>
-    var in0: UnsafeMutablePointer<Float>, in1: UnsafeMutablePointer<Float>
     var res0: UnsafeMutablePointer<Float>, res1: UnsafeMutablePointer<Float>
     let out: UnsafeMutableAudioBufferListPointer
     var sampleTime: Float64 = 0
     var ok = 0, bad = 0, lastErr: Int32 = 0, peakOut: Float = 0      // for GET /apps: does the rack really pass sound
-    var pull: AURenderPullInputBlock!
-    init(_ blocks: [AURenderBlock]) {
-        self.blocks = blocks
+    init(_ units: [AudioUnit], _ inputs: [FXInput]) {
+        self.units = units; self.inputs = inputs
         func buf() -> UnsafeMutablePointer<Float> { let p = UnsafeMutablePointer<Float>.allocate(capacity: FXChain.cap); p.initialize(repeating: 0, count: FXChain.cap); return p }
         a0 = buf(); a1 = buf(); b0 = buf(); b1 = buf()
-        in0 = a0; in1 = a1; res0 = a0; res1 = a1
+        res0 = a0; res1 = a1
         out = AudioBufferList.allocate(maximumBuffers: 2)
-        pull = { [unowned self] _, _, n, _, abl in
-            let l = UnsafeMutableAudioBufferListPointer(abl)
-            let bytes = Int(n) * 4
-            for c in 0..<min(2, l.count) {
-                let s = c == 0 ? self.in0 : self.in1
-                if let p = l[c].mData { memcpy(p, s, bytes) } else { l[c].mData = UnsafeMutableRawPointer(s) }
-                l[c].mDataByteSize = UInt32(bytes)
-            }
-            return noErr
-        }
     }
     /// the sound is in a0/a1; after this it is in res0/res1
     func run(_ frames: Int) {
         var s0 = a0, s1 = a1, d0 = b0, d1 = b1
         let bytes = frames * 4
-        for blk in blocks {
-            in0 = s0; in1 = s1
+        for k in 0..<units.count {
+            inputs[k].in0 = s0; inputs[k].in1 = s1
             out[0].mNumberChannels = 1; out[0].mDataByteSize = UInt32(bytes); out[0].mData = UnsafeMutableRawPointer(d0)
             out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1)
             var flags = AudioUnitRenderActionFlags()
             var ts = AudioTimeStamp(); ts.mSampleTime = sampleTime; ts.mFlags = .sampleTimeValid
-            let st = blk(&flags, &ts, AUAudioFrameCount(frames), 0, out.unsafeMutablePointer, pull)
+            let st = AudioUnitRender(units[k], &flags, &ts, 0, UInt32(frames), out.unsafeMutablePointer)
             if st == noErr {
                 if let p = out[0].mData, p != UnsafeMutableRawPointer(d0) { memcpy(d0, p, bytes) }
                 if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
@@ -95,12 +103,12 @@ extension Mixer {
 
     func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, save: Bool = true, then: (() -> Void)? = nil) {
         let desc = c.audioComponentDescription, name = c.name
-        AUAudioUnit.instantiate(with: desc, options: []) { au, _ in
+        AVAudioUnit.instantiate(with: desc, options: []) { av, _ in
             DispatchQueue.main.async {
-                guard let au = au else { s.error = "effect would not load: " + name; then?(); return }
-                if let st = state { au.fullState = st }
-                let u = FXUnit(desc: desc, name: name, au: au)
-                u.bypass = bypass; au.shouldBypassEffect = bypass
+                guard let av = av else { s.error = "effect would not load: " + name; then?(); return }
+                let u = FXUnit(desc: desc, name: name, av: av)
+                if let st = state { u.au.fullState = st }
+                u.bypass = bypass; Self.setBypass(u)
                 s.fx.append(u); self.prepare(s)
                 if save { self.saveRack(s) }
                 then?()
@@ -111,10 +119,14 @@ extension Mixer {
         u.window?.close(); u.window = nil
         s.fx.removeAll { $0.id == u.id }
         prepare(s)
-        if u.au.renderResourcesAllocated { u.au.deallocateRenderResources() }
+        if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
         saveRack(s)
     }
-    func toggleBypass(_ s: Strip, _ u: FXUnit) { u.bypass.toggle(); u.au.shouldBypassEffect = u.bypass; saveRack(s) }
+    func toggleBypass(_ s: Strip, _ u: FXUnit) { u.bypass.toggle(); Self.setBypass(u); saveRack(s) }
+    static func setBypass(_ u: FXUnit) {
+        var b: UInt32 = u.bypass ? 1 : 0
+        AudioUnitSetProperty(u.unit, kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0, &b, 4)
+    }
 
     /// (re)builds what the audio thread runs for this strip, at the strip's sample rate
     func prepare(_ s: Strip) {
@@ -122,18 +134,21 @@ extension Mixer {
         s.dsp.chain = nil
         usleep(40_000)                                           // the audio thread leaves the old chain
         guard !s.fx.isEmpty, let fmt = AVAudioFormat(standardFormatWithSampleRate: s.rate, channels: 2) else { return }
-        var blocks: [AURenderBlock] = []
+        var units: [AudioUnit] = [], inputs: [FXInput] = []
+        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         for u in s.fx {
-            if u.au.renderResourcesAllocated { u.au.deallocateRenderResources() }
-            do {
-                if u.au.inputBusses.count > 0 { try u.au.inputBusses[0].setFormat(fmt) }
-                if u.au.outputBusses.count > 0 { try u.au.outputBusses[0].setFormat(fmt) }
-                u.au.maximumFramesToRender = AUAudioFrameCount(FXChain.cap)
-                try u.au.allocateRenderResources()
-                blocks.append(u.au.renderBlock)
-            } catch { s.error = u.name + ": " + error.localizedDescription }
+            if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
+            var asbd = fmt.streamDescription.pointee
+            var st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
+            if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, size) }
+            var maxF = UInt32(FXChain.cap)
+            AudioUnitSetProperty(u.unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
+            var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(u.input).toOpaque())
+            if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
+            if st == noErr { st = AudioUnitInitialize(u.unit) }
+            if st == noErr { u.inited = true; Self.setBypass(u); units.append(u.unit); inputs.append(u.input) } else { s.error = u.name + " would not start (\(st))" }
         }
-        if !blocks.isEmpty { s.dsp.chain = FXChain(blocks) }
+        if !units.isEmpty { s.dsp.chain = FXChain(units, inputs) }
     }
 
     func openEffect(_ s: Strip, _ u: FXUnit) {
