@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 11
+let VERSION = 12
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -77,7 +77,7 @@ struct StripView: View {
             RackView(s: s, tint: tint)
             HStack(spacing: 5) {
                 HStack(spacing: 2) { Meter(v: s.meterL); Meter(v: s.meterR) }.padding(.vertical, 17)
-                Fader(db: Binding(get: { s.db }, set: { m.set(s, db: $0) }), tint: tint).frame(width: 40)
+                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint).frame(width: 40)
             }.frame(maxHeight: .infinity)
             Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:

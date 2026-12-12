@@ -3,8 +3,7 @@
 // then the E16 become a controller of this application with all its colors. It also get the colors from the application
 // ... same colors and same layout on my E16."
 // Knob n is strip n (the first sixteen): its ring has the strip's colour and stands where the fader stands; a turn moves the
-// fader (0.5 dB a click, 0.1 dB with Shift held); a push switches the channel off or on (the ring goes grey), as the name tile
-// does. The screen shows the first four letters of each app. The E16 is held in Remote Mode and given back (EXIT) when the
+// fader (0.5 dB a click, 0.1 dB with Shift held); a push sends the fader to 0 dB, and from 0 dB to silence (v12). The screen shows the first four letters of each app. The E16 is held in Remote Mode and given back (EXIT) when the
 // button is switched off or the app quits.
 import SwiftUI
 import AppKit
@@ -86,11 +85,49 @@ final class E16Link: ObservableObject {
             guard i < m.strips.count else { return }
             let raw = Int(b[2]), step = raw < 64 ? raw : raw - 128
             let s = m.strips[i]
-            m.set(s, db: s.db + Float(step) * (shift ? 0.1 : 0.5))
+            m.glide(s, to: m.glideTarget(s) + Float(step) * (shift ? 0.1 : 0.5), quick: true)
         } else if kind == 0x90 || kind == 0x80 {
             let note = Int(b[1]), down = kind == 0x90 && b[2] > 0
             if note == 16 { shift = down; return }
-            if down, note < m.strips.count, note < 16 { let s = m.strips[note]; m.set(s, mute: !s.mute) }
+            // v12 (Marko, 12.12.2026: "one press is zero, second press is infinity silence ... driving the fader itself"):
+            // a push moves the fader: to 0 dB, and from 0 dB down to silence. It never switches the channel off.
+            if down, note < m.strips.count, note < 16 {
+                let s = m.strips[note]
+                if s.mute { m.set(s, mute: false) }
+                m.glide(s, to: abs(m.glideTarget(s)) < 0.05 ? -60 : 0, quick: false)
+            }
         }
+    }
+}
+
+// v12: faders with inertia. Marko, 12.12.2026: "driving the faders should be ease in and ease out, like in real world. We
+// have kind of inertia in the faders." A fader asked to go somewhere (an E16 turn or push) is pulled there like a weight on
+// a spring that does not overshoot: it starts softly, runs, and settles softly. It moves in fader travel, not in dB, so it
+// looks like a hand on a fader. A drag with the mouse is direct and ends a glide.
+final class Glide { var target: CGFloat; var vel: CGFloat = 0; var w: CGFloat; init(target: CGFloat, w: CGFloat) { self.target = target; self.w = w } }
+extension Mixer {
+    private static var glides: [String: Glide] = [:]
+    private static var glideTimer: Timer?
+    /// where the fader is going (its place now when it is not moving), in dB
+    func glideTarget(_ s: Strip) -> Float { Mixer.glides[s.id].map { Fader.val($0.target) } ?? s.db }
+    func stopGlide(_ s: Strip) { Mixer.glides[s.id] = nil }
+    func glide(_ s: Strip, to db: Float, quick: Bool) {
+        let t = Fader.pos(max(-60, min(6, db)))
+        let w: CGFloat = quick ? 22 : 9                 // a turn follows the hand closely; a push takes about half a second
+        if let g = Mixer.glides[s.id] { g.target = t; g.w = w } else { Mixer.glides[s.id] = Glide(target: t, w: w) }
+        if Mixer.glideTimer == nil {
+            Mixer.glideTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.glideStep(1.0 / 60) }
+        }
+    }
+    private func glideStep(_ dt: CGFloat) {
+        for (id, g) in Mixer.glides {
+            guard let s = strips.first(where: { $0.id == id }) else { Mixer.glides[id] = nil; continue }
+            var x = Fader.pos(s.db)
+            g.vel += ((g.target - x) * g.w * g.w - 2 * g.w * g.vel) * dt        // critically damped: no overshoot
+            x += g.vel * dt
+            if abs(g.target - x) < 0.0015 && abs(g.vel) < 0.01 { x = g.target; Mixer.glides[id] = nil }
+            set(s, db: Fader.val(max(0, min(1, x))))
+        }
+        if Mixer.glides.isEmpty { Mixer.glideTimer?.invalidate(); Mixer.glideTimer = nil }
     }
 }
