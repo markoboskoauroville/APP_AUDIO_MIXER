@@ -5,14 +5,15 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 10
+let VERSION = 11
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
     static let bg = Color(red: 0.10, green: 0.105, blue: 0.115), strip = Color(red: 0.155, green: 0.16, blue: 0.175)
     static let well = Color(red: 0.06, green: 0.065, blue: 0.07), line = Color.white.opacity(0.08), dim = Color.white.opacity(0.55)
-    static let colours: [Color] = [.init(red: 0.20, green: 0.55, blue: 0.95), .init(red: 0.95, green: 0.62, blue: 0.15), .init(red: 0.35, green: 0.78, blue: 0.40),
-                                   .init(red: 0.85, green: 0.30, blue: 0.35), .init(red: 0.65, green: 0.45, blue: 0.90), .init(red: 0.20, green: 0.75, blue: 0.75)]
+    /// the strip colours as numbers: the window and the E16's rings use the same ones
+    static let rgb: [(Double, Double, Double)] = [(0.20, 0.55, 0.95), (0.95, 0.62, 0.15), (0.35, 0.78, 0.40), (0.85, 0.30, 0.35), (0.65, 0.45, 0.90), (0.20, 0.75, 0.75)]
+    static let colours: [Color] = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
 }
 
 /// one meter column: green, yellow from -12 dB, red from -3 dB; v = 0...1 over -60...0 dB
@@ -116,6 +117,7 @@ struct Root: View {
                 Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
                     Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
                 }.fixedSize()
+                E16Button()
                 Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
                 Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
                 Button { m.drawerOpen.toggle() } label: { Image(systemName: "sidebar.right") }.buttonStyle(.plain).help("Plugin panel: Mantra PatchWork and the plugin you work on")
@@ -142,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var item: NSStatusItem?
     let pop = NSPopover()
     func applicationDidFinishLaunching(_ n: Notification) {
-        Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart()
+        Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource")
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let img = NSImage(systemSymbolName: "speaker.wave.2.circle.fill", accessibilityDescription: "Application Audio Mixer")
@@ -156,11 +158,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let b = item?.button else { return }
         if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
     }
-    func applicationWillTerminate(_ n: Notification) { Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { E16Link.shared.disconnect(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 
 @main struct AppAudioMixer: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var d
     var body: some Scene { WindowGroup(APP_NAME) { Root() }.defaultSize(width: 760, height: 520) }
+}
+
+/// "E16": green = the OXI E16 controls this mixer and shows its colours; amber = switched on, the E16 is not there; grey = off.
+struct E16Button: View {
+    @ObservedObject var e = E16Link.shared
+    var body: some View {
+        Button { e.toggle() } label: {
+            Text("E16").font(.system(size: 11, weight: .bold)).frame(width: 38, height: 20)
+                .background(e.on ? (e.connected ? Color.green : Color.orange) : K.well, in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(e.on ? .black : K.dim)
+        }.buttonStyle(.plain)
+        .help(e.on ? (e.connected ? "The OXI E16 controls this mixer: knob = fader, push = channel off or on. Click to give the E16 back." : "E16 is on, but the OXI E16 was not found. It connects when it is plugged in.") : "Use the OXI E16 as this mixer's controller")
+    }
 }
