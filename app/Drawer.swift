@@ -64,6 +64,7 @@ struct Drawer: View {
                 Divider()
                 // v8: no scroll view around the plugin (its scroll bars did not work on a hosted plugin view): the plugin is shown
                 // whole, at its own size, and the window grows to hold it (Mixer.fitWindow).
+                PresetBar(u: u).id(u.id)
                 PluginHost(vc: vc).frame(width: u.viewSize.width, height: u.viewSize.height).id(u.id)
             }
             Spacer(minLength: 0)
@@ -87,7 +88,7 @@ extension Mixer {
         if drawerOpen {
             nw = mainW + 1 + Mixer.drawerWidth(panelUnit)
             let rows = CGFloat(panelStrip?.fx.count ?? 0)
-            let need = 110 + rows * 37 + (panelUnit != nil ? (panelUnit!.viewSize.height + 24) : 0) + 30      // title bar, header, slots, plugin
+            let need = 150 + rows * 37 + (panelUnit != nil ? (panelUnit!.viewSize.height + 24) : 0) + 30      // title bar, header, slots, plugin
             nh = max(520, need)
         } else { nh = max(520, min(f.height, 560)) }
         nw = min(nw, screen.width); nh = min(nh, screen.height)
@@ -99,4 +100,77 @@ extension Mixer {
         if f.minX < screen.minX { f.origin.x = screen.minX }
         w.setFrame(f, display: true, animate: true)
     }
+}
+
+// v9: snapshots. Marko, 12.12.2026: "when each plugin is open, we are able to take the snapshot of plugin and then store it
+// as a preset and then recall it later." A snapshot is the plugin's whole state (AUAudioUnit.fullState), kept as one file per
+// name under ~/Library/Application Support/Application Audio Mixer/Presets/<plugin>/. Save, recall, overwrite, rename, delete.
+extension Mixer {
+    static var presetRoot: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Application Audio Mixer/Presets")
+    }
+    static func clean(_ n: String) -> String {
+        String(n.trimmingCharacters(in: .whitespacesAndNewlines).map { "/:\\".contains($0) ? "-" : $0 }.prefix(60))
+    }
+    func presetDir(_ u: FXUnit) -> URL {
+        Mixer.presetRoot.appendingPathComponent(Mixer.clean(u.short) + " \(u.desc.componentType)-\(u.desc.componentSubType)-\(u.desc.componentManufacturer)")
+    }
+    func presetFile(_ u: FXUnit, _ name: String) -> URL { presetDir(u).appendingPathComponent(Mixer.clean(name) + ".plist") }
+    func loadPresetNames(_ u: FXUnit) {
+        let f = (try? FileManager.default.contentsOfDirectory(atPath: presetDir(u).path)) ?? []
+        u.presetNames = f.filter { $0.hasSuffix(".plist") }.map { String($0.dropLast(6)) }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+    @discardableResult func savePreset(_ u: FXUnit, _ name: String) -> Bool {
+        let n = Mixer.clean(name)
+        guard !n.isEmpty, let st = u.au.fullState,
+              let d = try? PropertyListSerialization.data(fromPropertyList: st, format: .binary, options: 0) else { return false }
+        try? FileManager.default.createDirectory(at: presetDir(u), withIntermediateDirectories: true)
+        guard (try? d.write(to: presetFile(u, n), options: .atomic)) != nil else { return false }
+        u.preset = n; loadPresetNames(u); return true
+    }
+    @discardableResult func recallPreset(_ u: FXUnit, _ name: String) -> Bool {
+        guard let d = try? Data(contentsOf: presetFile(u, name)),
+              let st = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] else { return false }
+        u.au.fullState = st
+        u.preset = name
+        saveAllRacks()
+        return true
+    }
+    func deletePreset(_ u: FXUnit, _ name: String) {
+        try? FileManager.default.removeItem(at: presetFile(u, name))
+        if u.preset == name { u.preset = "" }
+        loadPresetNames(u)
+    }
+    func renamePreset(_ u: FXUnit, _ old: String, _ new: String) {
+        let n = Mixer.clean(new)
+        guard !n.isEmpty, n != old, !FileManager.default.fileExists(atPath: presetFile(u, n).path) else { return }
+        try? FileManager.default.moveItem(at: presetFile(u, old), to: presetFile(u, n))
+        if u.preset == old { u.preset = n }
+        loadPresetNames(u)
+    }
+}
+
+struct PresetBar: View {
+    @ObservedObject var u: FXUnit
+    @State private var name = ""
+    @State private var note = ""
+    var m: Mixer { Mixer.shared }
+    var body: some View {
+        HStack(spacing: 6) {
+            Menu {
+                if u.presetNames.isEmpty { Text("No snapshot saved yet") }
+                ForEach(u.presetNames, id: \.self) { n in Button((n == u.preset ? "✓ " : "") + n) { note = m.recallPreset(u, n) ? "" : "could not recall"; name = n } }
+            } label: { Text(u.preset.isEmpty ? "Snapshots" : u.preset).lineLimit(1) }
+            .frame(width: 150).help("Recall a saved snapshot of this plugin")
+            TextField("Snapshot name", text: $name).textFieldStyle(.roundedBorder).frame(minWidth: 110)
+                .onSubmit { save() }
+            Button("Save") { save() }.disabled(Mixer.clean(name).isEmpty).help("Save the plugin as it is now under this name (same name: overwritten)")
+            Button("Rename") { m.renamePreset(u, u.preset, name) }.disabled(u.preset.isEmpty || Mixer.clean(name).isEmpty || Mixer.clean(name) == u.preset).help("Give the recalled snapshot the name in the field")
+            Button("Delete") { m.deletePreset(u, u.preset); name = "" }.disabled(u.preset.isEmpty).help("Delete the recalled snapshot")
+            if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(.orange) }
+        }
+        .font(.system(size: 12)).frame(height: 26)
+        .onAppear { m.loadPresetNames(u); name = u.preset }
+    }
+    func save() { note = m.savePreset(u, name) ? "" : "could not save" }
 }

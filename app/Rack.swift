@@ -21,6 +21,8 @@ final class FXUnit: ObservableObject, Identifiable {
     var vc: NSViewController?
     @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
+    @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
+    @Published var presetNames: [String] = []
     init(desc: AudioComponentDescription, name: String, av: AVAudioUnit) { self.desc = desc; self.name = name; self.av = av }
     var short: String {
         let n = name.components(separatedBy: ": ").last ?? name
