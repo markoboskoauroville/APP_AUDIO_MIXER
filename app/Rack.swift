@@ -32,6 +32,7 @@ final class FXChain {
     var res0: UnsafeMutablePointer<Float>, res1: UnsafeMutablePointer<Float>
     let out: UnsafeMutableAudioBufferListPointer
     var sampleTime: Float64 = 0
+    var ok = 0, bad = 0, lastErr: Int32 = 0, peakOut: Float = 0      // for GET /apps: does the rack really pass sound
     var pull: AURenderPullInputBlock!
     init(_ blocks: [AURenderBlock]) {
         self.blocks = blocks
@@ -65,10 +66,14 @@ final class FXChain {
                 if let p = out[0].mData, p != UnsafeMutableRawPointer(d0) { memcpy(d0, p, bytes) }
                 if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
                 let t0 = s0, t1 = s1; s0 = d0; s1 = d1; d0 = t0; d1 = t1
-            }
+                ok &+= 1
+            } else { bad &+= 1; lastErr = st }
         }
         sampleTime += Float64(frames)
         res0 = s0; res1 = s1
+        var pk: Float = 0
+        for i in stride(from: 0, to: frames, by: 8) { let x = s0[i]; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
+        peakOut = pk
     }
 }
 
