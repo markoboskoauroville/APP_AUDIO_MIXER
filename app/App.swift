@@ -1,0 +1,129 @@
+// Application Audio Mixer (Mantra). Marko, 12.12.2026: "You're going to develop a special Swift app. It's called Application
+// Audio Mixer ... next to each fader there will be a meter, and everything will be in a vertical way ... vertical sliders, like
+// a normal mixer, for a front-of-the-house mixer in the concerts." and "Call through API to application audio mixer."
+// One strip per app that makes sound; the voice asks POST /duck and every other app goes down while it speaks.
+import SwiftUI
+import AppKit
+
+let VERSION = 1
+let APP_NAME = "Application Audio Mixer (Mantra)"
+
+struct K {
+    static let bg = Color(red: 0.10, green: 0.105, blue: 0.115), strip = Color(red: 0.155, green: 0.16, blue: 0.175)
+    static let well = Color(red: 0.06, green: 0.065, blue: 0.07), line = Color.white.opacity(0.08), dim = Color.white.opacity(0.55)
+    static let colours: [Color] = [.init(red: 0.20, green: 0.55, blue: 0.95), .init(red: 0.95, green: 0.62, blue: 0.15), .init(red: 0.35, green: 0.78, blue: 0.40),
+                                   .init(red: 0.85, green: 0.30, blue: 0.35), .init(red: 0.65, green: 0.45, blue: 0.90), .init(red: 0.20, green: 0.75, blue: 0.75)]
+}
+
+/// one meter column: green, yellow from -12 dB, red from -3 dB; v = 0...1 over -60...0 dB
+struct Meter: View {
+    let v: Float
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .bottom) {
+                Rectangle().fill(K.well)
+                Rectangle().fill(LinearGradient(stops: [.init(color: .green, location: 0), .init(color: .green, location: 0.78), .init(color: .yellow, location: 0.82),
+                                                        .init(color: .yellow, location: 0.94), .init(color: .red, location: 0.96)], startPoint: .bottom, endPoint: .top))
+                    .mask(alignment: .bottom) { Rectangle().frame(height: g.size.height * CGFloat(v)) }
+            }
+        }.frame(width: 7).clipShape(RoundedRectangle(cornerRadius: 2))
+    }
+}
+
+/// a vertical fader, -60 (off) at the bottom, 0 dB at 80 % of the travel, +6 at the top; double click = 0 dB
+struct Fader: View {
+    @Binding var db: Float
+    let tint: Color
+    static func pos(_ db: Float) -> CGFloat { db >= 0 ? 0.8 + CGFloat(db) / 6 * 0.2 : max(0, 0.8 * CGFloat(1 + db / 60)) }
+    static func val(_ p: CGFloat) -> Float { p >= 0.8 ? Float((p - 0.8) / 0.2 * 6) : Float(p / 0.8 - 1) * 60 }
+    var body: some View {
+        GeometryReader { g in
+            let h = g.size.height - 34
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: 2).fill(K.well).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17)
+                ForEach([6, 0, -10, -20, -40], id: \.self) { m in
+                    HStack(spacing: 3) { Rectangle().fill(Color.white.opacity(m == 0 ? 0.6 : 0.25)).frame(width: 9, height: 1); Spacer() }
+                        .offset(y: 17 + h * (1 - Self.pos(Float(m))))
+                }
+                RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
+                    .overlay(Rectangle().fill(tint).frame(height: 3))
+                    .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 2, y: 2)
+                    .offset(y: h * (1 - Self.pos(db)))
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { e in db = max(-60, min(6, Self.val(max(0, min(1, 1 - (e.location.y - 17) / h))))) })
+            .onTapGesture(count: 2) { db = 0 }
+        }
+    }
+}
+
+struct StripView: View {
+    @ObservedObject var s: Strip
+    @ObservedObject var m = Mixer.shared
+    let tint: Color
+    var body: some View {
+        VStack(spacing: 6) {
+            Group { if let i = s.icon { Image(nsImage: i).resizable() } else { Image(systemName: "waveform").resizable().scaledToFit().padding(6) } }
+                .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
+            Text(s.db <= -59.5 ? "off" : String(format: "%+.1f", s.db)).font(.system(size: 11, weight: .medium).monospacedDigit())
+                .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
+            HStack(spacing: 5) {
+                HStack(spacing: 2) { Meter(v: s.meterL); Meter(v: s.meterR) }.padding(.vertical, 17)
+                Fader(db: Binding(get: { s.db }, set: { m.set(s, db: $0) }), tint: tint).frame(width: 40)
+            }.frame(maxHeight: .infinity)
+            Button { m.set(s, mute: !s.mute) } label: {
+                Text("MUTE").font(.system(size: 10, weight: .bold)).frame(width: 58, height: 24)
+                    .background(s.mute ? Color.red : K.well, in: RoundedRectangle(cornerRadius: 4)).foregroundStyle(s.mute ? .white : K.dim)
+            }.buttonStyle(.plain)
+            Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
+            Text(s.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+                .frame(width: 74, height: 34).background(tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                .help(s.error.isEmpty ? s.name : s.error)
+        }
+        .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
+    }
+}
+
+struct Root: View {
+    @ObservedObject var m = Mixer.shared
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("Application Audio Mixer").font(.system(size: 13, weight: .semibold)); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+                if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange) }
+                Spacer()
+                Text("Duck depth").font(.system(size: 11)).foregroundStyle(K.dim)
+                Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
+                    Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
+                }.fixedSize()
+                Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
+                GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }
+                QuitX()
+            }.padding(.horizontal, 12).padding(.vertical, 7)
+            if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
+            if m.strips.isEmpty {
+                Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(m.strips.enumerated()), id: \.element.id) { i, s in StripView(s: s, tint: K.colours[i % K.colours.count]) }
+                    }.padding(10)
+                }
+            }
+        }
+        .background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 440)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ n: Notification) { Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart() }
+    func applicationWillTerminate(_ n: Notification) { Mixer.shared.teardownAll() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
+}
+
+@main struct AppAudioMixer: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var d
+    var body: some Scene { WindowGroup(APP_NAME) { Root() }.defaultSize(width: 760, height: 520) }
+}

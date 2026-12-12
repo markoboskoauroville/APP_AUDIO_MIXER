@@ -1,0 +1,119 @@
+// Api.swift: the Application Audio Mixer from outside. HTTP on 127.0.0.1:8855 (the next free one when taken; the port is
+// written to ~/.mantra/appmixer_api.json). JSON in, JSON out. Python client: tools/appmixer.py.
+import Foundation
+import AppKit
+import Network
+
+final class Api {
+    static let shared = Api()
+    private var listener: NWListener?
+    private(set) var port: UInt16 = 8855
+    private let q = DispatchQueue(label: "appmixer.api")
+
+    func start(_ p: UInt16 = 8855) {
+        port = p
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: p)!)
+        guard let l = try? NWListener(using: params) else { if p < 8860 { start(p + 1) }; return }
+        l.stateUpdateHandler = { [weak self] st in
+            switch st {
+            case .ready:
+                let dir = NSString(string: "~/.mantra").expandingTildeInPath
+                try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                try? "{\"port\": \(p), \"pid\": \(ProcessInfo.processInfo.processIdentifier)}".write(toFile: dir + "/appmixer_api.json", atomically: true, encoding: .utf8)
+            case .failed:
+                l.cancel()
+                if p < 8860 { self?.start(p + 1) }
+            default: break
+            }
+        }
+        l.newConnectionHandler = { [weak self] c in self?.serve(c) }
+        l.start(queue: q)
+        listener = l
+    }
+
+    // MARK: HTTP
+
+    private func serve(_ c: NWConnection) {
+        c.start(queue: q)
+        read(c, Data())
+    }
+
+    private func read(_ c: NWConnection, _ have: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, err in
+            guard let self = self else { return }
+            var buf = have
+            if let d = data { buf.append(d) }
+            if let r = self.parse(buf) {
+                DispatchQueue.main.async {
+                    let (code, ctype, body) = self.route(r)
+                    var head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                    head += ""
+                    var out = Data(head.utf8); out.append(body)
+                    c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+                }
+            } else if err != nil || done || buf.count > (8 << 20) { c.cancel() }
+            else { self.read(c, buf) }
+        }
+    }
+
+    struct Req { var method: String; var path: String; var query: [String: String]; var headers: [String: String]; var body: [String: Any] }
+
+    private func parse(_ d: Data) -> Req? {
+        guard let split = d.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let head = String(decoding: d[..<split.lowerBound], as: UTF8.self)
+        let lines = head.components(separatedBy: "\r\n")
+        let first = lines[0].split(separator: " ").map(String.init)
+        guard first.count >= 2 else { return nil }
+        var h: [String: String] = [:]
+        for l in lines.dropFirst() { if let i = l.firstIndex(of: ":") { h[l[..<i].lowercased()] = l[l.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
+        let need = Int(h["content-length"] ?? "0") ?? 0
+        let body = d[split.upperBound...]
+        if body.count < need { return nil }
+        var obj: [String: Any] = [:]
+        if need > 0, let j = try? JSONSerialization.jsonObject(with: body.prefix(need)) as? [String: Any] { obj = j }
+        let comps = URLComponents(string: first[1])
+        var qs: [String: String] = [:]
+        for i in comps?.queryItems ?? [] { qs[i.name] = i.value ?? "" }
+        return Req(method: first[0].uppercased(), path: comps?.path ?? first[1], query: qs, headers: h, body: obj)
+    }
+
+    private func json(_ o: Any, _ code: Int = 200) -> (Int, String, Data) {
+        (code, "application/json", (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .prettyPrinted])) ?? Data("{}".utf8))
+    }
+    private func fail(_ m: String, _ code: Int = 400) -> (Int, String, Data) { json(["ok": false, "error": m], code) }
+
+    // MARK: routes
+
+    private func strip(_ s: Strip) -> [String: Any] {
+        let m = Mixer.shared
+        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
+                "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.error]
+    }
+    private func route(_ r: Req) -> (Int, String, Data) {
+        let m = Mixer.shared
+        switch (r.method, r.path) {
+        case ("GET", "/"):
+            return json(["about": "Application Audio Mixer (Mantra) v\(VERSION). One fader per app that makes sound.",
+                         "GET /apps": "every strip: name, db, mute, meter, ducked",
+                         "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (off) ... +6",
+                         "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
+                         "POST /unduck": "the apps come back",
+                         "GET /status": "version, duck state, permission text"])
+        case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
+        case ("GET", "/status"):
+            return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "strips": m.strips.count])
+        case ("POST", "/set"):
+            guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
+            m.set(s, db: (r.body["db"] as? NSNumber)?.floatValue, mute: r.body["mute"] as? Bool)
+            return json(["ok": true, "app": strip(s)])
+        case ("POST", "/duck"):
+            let pids = (r.body["except_pids"] as? [NSNumber] ?? []).map { pid_t($0.int32Value) }
+            m.duck(db: (r.body["db"] as? NSNumber)?.floatValue, exceptPids: pids, exceptNames: r.body["except"] as? [String] ?? [],
+                   seconds: (r.body["seconds"] as? NSNumber)?.doubleValue ?? 90)
+            return json(["ok": true, "duck_db": Double(m.duckDb), "ducked": m.strips.filter { m.ducked($0) }.map { $0.name }])
+        case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
+        default: return fail("unknown route; GET / lists them", 404)
+        }
+    }
+}

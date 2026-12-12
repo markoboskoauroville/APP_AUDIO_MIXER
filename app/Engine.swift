@@ -1,0 +1,268 @@
+// Engine.swift: one fader and one meter for every app that makes sound on this Mac.
+// How: a CoreAudio process tap per app (macOS 14.2+, no driver). The tap takes the app's sound away from the speakers
+// (CATapMuteBehavior .mutedWhenTapped) and this app plays it again on the same speakers at the fader's level, measuring it
+// on the way for the meter. If this app quits or crashes, macOS removes the taps and every app sounds as before.
+// Permission: System Audio Recording (asked by macOS at the first tap).
+import Foundation
+import CoreAudio
+import AudioToolbox
+import AppKit
+import Darwin
+
+/// what the audio thread reads and writes; plain numbers, no locks
+final class DSP {
+    var target: Float = 1          // linear gain wanted
+    var cur: Float = 1             // linear gain now (ramped)
+    var peakL: Float = 0, peakR: Float = 0
+    var step: Float = 1.0 / 2400   // per frame: full travel in 50 ms at 48 kHz
+}
+
+final class Strip: ObservableObject, Identifiable {
+    let id: String                 // bundle identifier, or the process name
+    let name: String
+    let icon: NSImage?
+    @Published var db: Float       // the fader, -60 (off) ... +6
+    @Published var mute = false
+    @Published var sounding = false
+    @Published var meterL: Float = 0, meterR: Float = 0     // 0...1, for the screen
+    @Published var error = ""
+    var objects: [AudioObjectID] = []
+    var pids: [pid_t] = []
+    let dsp = DSP()
+    var tapID = AudioObjectID(kAudioObjectUnknown), aggID = AudioObjectID(kAudioObjectUnknown)
+    var procID: AudioDeviceIOProcID?
+    var builtFor: [AudioObjectID] = [], builtOut = ""
+    var lastSound = Date.distantPast
+    init(id: String, name: String, icon: NSImage?, db: Float) { self.id = id; self.name = name; self.icon = icon; self.db = db }
+}
+
+final class Mixer: ObservableObject {
+    static let shared = Mixer()
+    @Published var strips: [Strip] = []
+    @Published var duckDb: Float = 0            // 0 = no duck; negative while someone speaks
+    @Published var duckDepth: Float = UserDefaults.standard.object(forKey: "duckDepth") as? Float ?? -30
+    @Published var permission = ""
+    var duckExceptPids: Set<pid_t> = []
+    var duckExceptNames: [String] = []
+    var duckUntil = Date.distantPast
+    private var scanTimer: Timer?, meterTimer: Timer?
+    private let io = DispatchQueue(label: "mixer.io", qos: .userInteractive)
+
+    func start() {
+        scan()
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.scan() }
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 25, repeats: true) { [weak self] _ in self?.meters() }
+    }
+
+    // MARK: levels
+    static func lin(_ db: Float) -> Float { db <= -59.5 ? 0 : powf(10, db / 20) }
+    func ducked(_ s: Strip) -> Bool {
+        guard duckDb < 0 else { return false }
+        if s.pids.contains(where: { duckExceptPids.contains($0) }) { return false }
+        let n = s.name.lowercased()
+        return !duckExceptNames.contains { n.contains($0.lowercased()) }
+    }
+    func effective(_ s: Strip) -> Float { s.mute ? 0 : Self.lin(s.db) * (ducked(s) ? Self.lin(duckDb) : 1) }
+    func apply() { for s in strips { s.dsp.target = effective(s) } }
+
+    func set(_ s: Strip, db: Float? = nil, mute: Bool? = nil) {
+        if let d = db { s.db = max(-60, min(6, d)); UserDefaults.standard.set(s.db, forKey: "db." + s.id) }
+        if let m = mute { s.mute = m }
+        apply()
+    }
+    func duck(db: Float?, exceptPids: [pid_t], exceptNames: [String], seconds: Double) {
+        duckDb = min(0, db ?? duckDepth); duckExceptPids = Set(exceptPids); duckExceptNames = exceptNames
+        duckUntil = Date().addingTimeInterval(seconds); apply()
+    }
+    func unduck() { duckDb = 0; apply() }
+    func find(_ q: String) -> Strip? {
+        let l = q.lowercased()
+        return strips.first { $0.id.lowercased() == l || $0.name.lowercased() == l } ?? strips.first { $0.name.lowercased().contains(l) }
+    }
+
+    private func meters() {
+        if duckDb < 0 && Date() > duckUntil { unduck() }         // a duck nobody took back ends by itself
+        for s in strips {
+            let l = s.dsp.peakL, r = s.dsp.peakR
+            s.dsp.peakL = 0; s.dsp.peakR = 0
+            func show(_ p: Float, _ old: Float) -> Float {
+                let v = p <= 0.00001 ? 0 : max(0, min(1, (20 * log10f(p) + 60) / 60))      // -60 dB ... 0 dB
+                return v >= old ? v : max(v, old - 0.04)                                    // falls back slowly
+            }
+            let nl = show(l, s.meterL), nr = show(r, s.meterR)
+            if nl != s.meterL { s.meterL = nl }; if nr != s.meterR { s.meterR = nr }
+            if l > 0.0005 || r > 0.0005 { s.lastSound = Date() }
+        }
+    }
+
+    // MARK: who makes sound
+    private static func sys<T>(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector, _ zero: T) -> T? {
+        var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var v = zero, size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &v) == noErr ? v : nil
+    }
+    private static func str(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String {
+        var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var u: Unmanaged<CFString>?; var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &u) == noErr, let s = u else { return "" }
+        return s.takeRetainedValue() as String
+    }
+    static func processObjects() -> [AudioObjectID] {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var list = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &list) == noErr else { return [] }
+        return list
+    }
+    static func defaultOutputUID() -> String {
+        guard let dev = sys(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), dev != 0 else { return "" }
+        return str(dev, kAudioDevicePropertyDeviceUID)
+    }
+    private static func parent(_ pid: pid_t) -> pid_t {
+        var info = proc_bsdinfo()
+        let n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
+        return n > 0 ? pid_t(info.pbi_ppid) : 0
+    }
+    private static func procName(_ pid: pid_t) -> String {
+        var buf = [CChar](repeating: 0, count: 1024)
+        return proc_name(pid, &buf, 1024) > 0 ? String(cString: buf) : "pid \(pid)"
+    }
+    /// the app a sounding process belongs to: itself, or the app above its helpers (Chrome Helper -> Google Chrome)
+    private static func owner(_ pid: pid_t) -> (id: String, name: String, icon: NSImage?) {
+        var p = pid
+        for _ in 0..<6 {
+            if let a = NSRunningApplication(processIdentifier: p), a.activationPolicy != .prohibited || p == pid,
+               let n = a.localizedName, a.bundleURL?.pathExtension == "app", !(a.bundleURL?.path.contains(".app/Contents/") ?? false) {
+                return (a.bundleIdentifier ?? n, n, a.icon)
+            }
+            let up = parent(p); if up <= 1 { break }; p = up
+        }
+        let n = procName(pid)
+        return (n, n, nil)
+    }
+
+    func scan() {
+        let me = getpid()
+        var groups: [String: (name: String, icon: NSImage?, objs: [AudioObjectID], pids: [pid_t], running: Bool)] = [:]
+        for o in Self.processObjects() {
+            guard let pid = Self.sys(o, kAudioProcessPropertyPID, pid_t(0)), pid != me, pid > 0 else { continue }
+            let out = (Self.sys(o, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0
+            let own = Self.owner(pid)
+            var g = groups[own.id] ?? (own.name, own.icon, [], [], false)
+            g.objs.append(o); g.pids.append(pid); g.running = g.running || out
+            groups[own.id] = g
+        }
+        let out = Self.defaultOutputUID()
+        var changed = false
+        for (id, g) in groups {
+            var s = strips.first { $0.id == id }
+            if s == nil {
+                guard g.running else { continue }                 // a strip appears when the app first makes sound
+                let st = Strip(id: id, name: g.name, icon: g.icon, db: UserDefaults.standard.object(forKey: "db." + id) as? Float ?? 0)
+                strips.append(st); s = st; changed = true
+            }
+            guard let strip = s else { continue }
+            strip.pids = g.pids
+            if strip.sounding != g.running { strip.sounding = g.running }
+            let objs = g.objs.sorted()
+            if objs != strip.builtFor || out != strip.builtOut { teardown(strip); strip.objects = objs; build(strip, out) }
+        }
+        for s in strips where groups[s.id] == nil {
+            if s.sounding { s.sounding = false }
+            if s.tapID != kAudioObjectUnknown { teardown(s) }
+            if Date().timeIntervalSince(s.lastSound) > 600 { strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes
+        }
+        if changed { strips.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
+        apply()
+    }
+
+    // MARK: the tap of one app
+    private func build(_ s: Strip, _ uid: String) {
+        guard !uid.isEmpty, !s.objects.isEmpty else { return }
+        let desc = CATapDescription(__stereoMixdownOfProcesses: s.objects.map { NSNumber(value: $0) })
+        desc.uuid = UUID(); desc.name = "Application Audio Mixer: " + s.name; desc.isPrivate = true; desc.muteBehavior = .mutedWhenTapped
+        var t = AudioObjectID(kAudioObjectUnknown)
+        var st = AudioHardwareCreateProcessTap(desc, &t)
+        guard st == noErr, t != kAudioObjectUnknown else { fail(s, "tap refused (\(st))"); return }
+        s.tapID = t
+        let agg: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Application Audio Mixer", kAudioAggregateDeviceUIDKey: "mantra.appmixer." + UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: uid, kAudioAggregateDeviceClockDeviceKey: uid,
+            kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: uid]],
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: false, kAudioSubTapUIDKey: desc.uuid.uuidString]]]
+        var a = AudioObjectID(kAudioObjectUnknown)
+        st = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &a)
+        guard st == noErr, a != kAudioObjectUnknown else { fail(s, "device refused (\(st))"); return }
+        s.aggID = a
+        var rate = Float64(48000), rsz = UInt32(MemoryLayout<Float64>.size)
+        var ra = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        if AudioObjectGetPropertyData(a, &ra, 0, nil, &rsz, &rate) != noErr || rate <= 0 { rate = 48000 }
+        let d = s.dsp
+        d.step = 1 / Float(rate * 0.05); d.target = effective(s); d.cur = d.target
+        var p: AudioDeviceIOProcID?
+        st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in Mixer.render(d, inData, outData) }
+        guard st == noErr, let pp = p else { fail(s, "no IOProc (\(st))"); return }
+        s.procID = pp
+        st = AudioDeviceStart(a, pp)
+        guard st == noErr else { fail(s, "would not start (\(st)). System Audio Recording allowed?"); return }
+        s.builtFor = s.objects; s.builtOut = uid
+        if !s.error.isEmpty { s.error = "" }
+        if !permission.isEmpty { permission = "" }
+    }
+    private func fail(_ s: Strip, _ why: String) {
+        teardown(s); s.builtFor = s.objects; s.builtOut = Self.defaultOutputUID()       // not tried again until something changes
+        s.error = why
+        permission = "A tap was refused. Allow this app under System Settings, Privacy & Security, Screen & System Audio Recording (System Audio Recording Only)."
+    }
+    func teardown(_ s: Strip) {
+        if let p = s.procID, s.aggID != kAudioObjectUnknown { AudioDeviceStop(s.aggID, p); AudioDeviceDestroyIOProcID(s.aggID, p) }
+        s.procID = nil
+        if s.aggID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(s.aggID); s.aggID = AudioObjectID(kAudioObjectUnknown) }
+        if s.tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(s.tapID); s.tapID = AudioObjectID(kAudioObjectUnknown) }
+        s.builtFor = []; s.builtOut = ""
+    }
+    func teardownAll() { for s in strips { teardown(s) } }
+
+    /// the app's sound in, the same sound out at the fader's level; the peak before the fader goes to the meter.
+    /// Runs on the audio thread: no allocation, no locks.
+    static func render(_ g: DSP, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
+        let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
+        let outs = UnsafeMutableAudioBufferListPointer(outData)
+        var frames = 0
+        for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
+        guard frames > 0 else { return }
+        let g0 = g.cur, target = g.target
+        var g1 = g0
+        if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
+        g.cur = g1
+        var ib = 0, ic = 0, ch = 0
+        var pl = g.peakL, pr = g.peakR
+        for b in outs {
+            guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let n = max(1, Int(b.mNumberChannels)); let fr = Int(b.mDataByteSize) / (4 * n)
+            for c in 0..<n {
+                while ib < ins.count && ic >= max(1, Int(ins[ib].mNumberChannels)) { ib += 1; ic = 0 }
+                if ib < ins.count, let src = ins[ib].mData?.assumingMemoryBound(to: Float.self) {
+                    let st = max(1, Int(ins[ib].mNumberChannels)), sf = Int(ins[ib].mDataByteSize) / (4 * st)
+                    let m = min(fr, sf)
+                    var pk: Float = 0
+                    for i in 0..<m {
+                        let x = src[i * st + ic]; let ax = x < 0 ? -x : x
+                        if ax > pk { pk = ax }
+                        d[i * n + c] = x * (g0 + (g1 - g0) * Float(i) / Float(fr))
+                    }
+                    if m < fr { for i in m..<fr { d[i * n + c] = 0 } }
+                    if ch == 0 { if pk > pl { pl = pk } } else if ch == 1 { if pk > pr { pr = pk } }
+                    ic += 1
+                } else {
+                    for i in 0..<fr { d[i * n + c] = 0 }
+                }
+                ch += 1
+            }
+        }
+        g.peakL = pl; g.peakR = ch > 1 ? pr : pl
+    }
+}
