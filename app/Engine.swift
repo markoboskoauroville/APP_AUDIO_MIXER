@@ -16,6 +16,9 @@ final class DSP {
     var peakL: Float = 0, peakR: Float = 0
     var step: Float = 1.0 / 2400   // per frame: full travel in 50 ms at 48 kHz
     var chain: FXChain?            // the app's effect rack (Rack.swift); nil = straight through
+    // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
+    var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
+    var rawPeak: Float = 0
 }
 
 final class Strip: ObservableObject, Identifiable {
@@ -275,6 +278,7 @@ final class Mixer: ObservableObject {
     static func render(_ g: DSP, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
         let outs = UnsafeMutableAudioBufferListPointer(outData)
+        g.calls &+= 1; g.inBufs = ins.count; g.inBytes = ins.count > 0 ? Int(ins[0].mDataByteSize) : 0; g.outBufs = outs.count; g.outBytes = outs.count > 0 ? Int(outs[0].mDataByteSize) : 0
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
         guard frames > 0 else { return }
@@ -298,6 +302,7 @@ final class Mixer: ObservableObject {
                         if ax > pk { pk = ax }
                         d[i * n + c] = x * (g0 + (g1 - g0) * Float(i) / Float(fr))
                     }
+                    if pk > g.rawPeak { g.rawPeak = pk }
                     if m < fr { for i in m..<fr { d[i * n + c] = 0 } }
                     if ch == 0 { if pk > pl { pl = pk } } else if ch == 1 { if pk > pr { pr = pk } }
                     ic += 1
@@ -313,6 +318,7 @@ final class Mixer: ObservableObject {
     static func renderFX(_ g: DSP, _ c: FXChain, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
         let outs = UnsafeMutableAudioBufferListPointer(outData)
+        g.calls &+= 1; g.inBufs = ins.count; g.inBytes = ins.count > 0 ? Int(ins[0].mDataByteSize) : 0; g.outBufs = outs.count; g.outBytes = outs.count > 0 ? Int(outs[0].mDataByteSize) : 0
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
         guard frames > 0, frames <= FXChain.cap else { render(g, inData, outData); return }
