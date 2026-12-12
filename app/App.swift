@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 6
+let VERSION = 7
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -33,6 +33,7 @@ struct Meter: View {
 /// a vertical fader, -60 (off) at the bottom, 0 dB at 80 % of the travel, +6 at the top; double click = 0 dB
 struct Fader: View {
     @Binding var db: Float
+    @State private var lastTap = Date.distantPast
     let tint: Color
     static func pos(_ db: Float) -> CGFloat { db >= 0 ? 0.8 + CGFloat(db) / 6 * 0.2 : max(0, 0.8 * CGFloat(1 + db / 60)) }
     static func val(_ p: CGFloat) -> Float { p >= 0.8 ? Float((p - 0.8) / 0.2 * 6) : Float(p / 0.8 - 1) * 60 }
@@ -52,8 +53,12 @@ struct Fader: View {
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { e in db = max(-60, min(6, Self.val(max(0, min(1, 1 - (e.location.y - 17) / h))))) })
-            .onTapGesture(count: 2) { db = 0 }
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { e in db = max(-60, min(6, Self.val(max(0, min(1, 1 - (e.location.y - 17) / h))))) }
+                .onEnded { e in                                   // a double click puts the fader back on 0 dB
+                    guard abs(e.translation.height) < 3, abs(e.translation.width) < 3 else { return }
+                    if Date().timeIntervalSince(lastTap) < 0.4 { db = 0; lastTap = .distantPast } else { lastTap = Date() }
+                })
         }
     }
 }
@@ -89,7 +94,14 @@ struct StripView: View {
 
 struct Root: View {
     @ObservedObject var m = Mixer.shared
+    var drawer = true
     var body: some View {
+        HStack(spacing: 0) {
+            main
+            if drawer && m.drawerOpen { Divider(); Drawer() }
+        }.background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+    }
+    var main: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("Application Audio Mixer").font(.system(size: 13, weight: .semibold)); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
@@ -101,6 +113,7 @@ struct Root: View {
                 }.fixedSize()
                 Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
                 Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
+                Button { m.drawerOpen.toggle() } label: { Image(systemName: "sidebar.right") }.buttonStyle(.plain).help("Plugin panel: Mantra PatchWork and the plugin you work on")
                 GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }
                 QuitX()
             }.padding(.horizontal, 12).padding(.vertical, 7)
@@ -132,13 +145,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         it.button?.image = img; it.button?.target = self; it.button?.action = #selector(togglePop)
         item = it
         pop.behavior = .transient
-        pop.contentViewController = NSHostingController(rootView: Root().frame(width: 640, height: 500))
+        pop.contentViewController = NSHostingController(rootView: Root(drawer: false).frame(width: 640, height: 500))
     }
     @objc func togglePop() {
         guard let b = item?.button else { return }
         if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
     }
-    func applicationWillTerminate(_ n: Notification) { Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 

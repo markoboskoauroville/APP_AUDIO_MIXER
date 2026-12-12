@@ -18,7 +18,8 @@ final class FXUnit: ObservableObject, Identifiable {
     var unit: AudioUnit { av.audioUnit }          // the render side (plain AudioUnitRender: the bridge's pull block gave -10876, 12.12.2026)
     let input = FXInput()
     var inited = false
-    var window: NSWindow?
+    var vc: NSViewController?
+    @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
     init(desc: AudioComponentDescription, name: String, av: AVAudioUnit) { self.desc = desc; self.name = name; self.av = av }
     var short: String {
@@ -116,7 +117,8 @@ extension Mixer {
         }
     }
     func removeEffect(_ s: Strip, _ u: FXUnit) {
-        u.window?.close(); u.window = nil
+        if panelUnit === u { panelUnit = nil }
+        u.vc = nil
         s.fx.removeAll { $0.id == u.id }
         prepare(s)
         if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
@@ -151,21 +153,31 @@ extension Mixer {
         if !units.isEmpty { s.dsp.chain = FXChain(units, inputs) }
     }
 
+    /// the plugin's own window opens in the right drawer of the mixer, one at a time (Marko, 12.12.2026: "any plugin I'm
+    /// opening, user interface is opening there, not around the screen ... a right drawer")
     func openEffect(_ s: Strip, _ u: FXUnit) {
-        if let w = u.window { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        if let p = panelStrip { saveRack(p) }
+        panelStrip = s; drawerOpen = true
+        if u.vc != nil { panelUnit = u; return }
         u.au.requestViewController { vc in
             DispatchQueue.main.async {
                 let c: NSViewController = vc ?? NSHostingController(rootView: Text("\(u.name) has no window of its own.").padding(30))
-                let w = NSWindow(contentViewController: c)
-                w.title = u.short + " · " + s.name
-                w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-                w.isReleasedWhenClosed = false
-                u.window = w
-                NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in self?.saveRack(s) }
-                w.center(); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+                _ = c.view
+                var sz = c.view.frame.size
+                if sz.width < 50 || sz.height < 50 { sz = c.preferredContentSize }
+                if sz.width < 50 || sz.height < 50 { sz = CGSize(width: 480, height: 300) }
+                u.viewSize = sz; u.vc = c; self.panelUnit = u
             }
         }
     }
+    func showRack(_ s: Strip) { panelStrip = s; panelUnit = s.fx.first { $0.vc != nil }; drawerOpen = true }
+    func moveEffect(_ s: Strip, _ u: FXUnit, by d: Int) {
+        guard let i = s.fx.firstIndex(where: { $0.id == u.id }) else { return }
+        let j = i + d
+        guard j >= 0, j < s.fx.count else { return }
+        s.fx.swapAt(i, j); prepare(s); saveRack(s)
+    }
+    func saveAllRacks() { for s in strips where !s.fx.isEmpty { saveRack(s) } }
 
     // the rack of an app is remembered: which effects, in which order, with their settings
     func saveRack(_ s: Strip) {

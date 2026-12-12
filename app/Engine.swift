@@ -46,6 +46,9 @@ final class Mixer: ObservableObject {
     @Published var duckDb: Float = 0            // 0 = no duck; negative while someone speaks
     @Published var duckDepth: Float = UserDefaults.standard.object(forKey: "duckDepth") as? Float ?? -30
     @Published var permission = ""
+    @Published var drawerOpen = false           // the right drawer: Mantra PatchWork (the rack, big) and one plugin window
+    @Published var panelStrip: Strip?
+    @Published var panelUnit: FXUnit?
     /// another per-app mixer is running (SoundSource taps and replays every app through arkaudiod): two mixers double the sound,
     /// so while it runs this app holds NO taps and says so. (Found 12.12.2026: djay Pro was tapped by both.)
     @Published var conflict = ""
