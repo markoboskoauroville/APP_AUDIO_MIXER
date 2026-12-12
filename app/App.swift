@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 17
+let VERSION = 18
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -111,32 +111,60 @@ struct Root: View {
         .onChange(of: m.panelUnit?.id) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelStrip?.fx.count) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
     }
+    // the header in four groups (v18), each laid out at its full width
+    var title: some View {
+        HStack(spacing: 12) {
+            // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
+            Text(Shell.title).font(.system(size: 13, weight: .semibold)).help(APP_NAME); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange) }
+        }.fixedSize()
+    }
+    var levels: some View {
+        HStack(spacing: 12) {
+            Text("Duck depth").font(.system(size: 11)).foregroundStyle(K.dim)
+            Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
+                Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
+            }
+            DefaultOutMenu()
+            E16Button().pressHover()
+        }.fixedSize()
+    }
+    var actions: some View {
+        HStack(spacing: 12) {
+            Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
+            Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
+        }.fixedSize()
+    }
+    var icons: some View {
+        HStack(spacing: 8) {
+            // the plugin drawer needs the window: from the menu-bar panel this button detaches and opens it
+            HeadIcon(symbol: "sidebar.right", tint: inWindow && m.drawerOpen ? .orange : .white,
+                     help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { if inWindow { m.drawerOpen.toggle() } else { m.drawerOpen = true } }
+            if inWindow {
+                TopButton()
+                HeadIcon(symbol: "menubar.arrow.up.rectangle", help: "Attach to menu bar", id: "attach") { shell.attach() }
+            } else {
+                HeadIcon(symbol: "macwindow.on.rectangle", help: "Detach: the mixer in its own window", id: "detach") { shell.detach() }
+            }
+            GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }.pressHover()
+            QuitX().pressHover()
+        }.fixedSize()
+    }
     var main: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
-                Text(Shell.title).font(.system(size: 13, weight: .semibold)).help(APP_NAME); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
-                if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange) }
-                Spacer()
-                Text("Duck depth").font(.system(size: 11)).foregroundStyle(K.dim)
-                Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
-                    Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
-                }.fixedSize()
-                DefaultOutMenu()
-                E16Button().pressHover()
-                Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
-                Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
-                // the plugin drawer needs the window: from the menu-bar panel this button detaches and opens it
-                HeadIcon(symbol: "sidebar.right", tint: inWindow && m.drawerOpen ? .orange : .white,
-                         help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { if inWindow { m.drawerOpen.toggle() } else { m.drawerOpen = true } }
-                if inWindow {
-                    TopButton()
-                    HeadIcon(symbol: "menubar.arrow.up.rectangle", help: "Attach to menu bar", id: "attach") { shell.attach() }
-                } else {
-                    HeadIcon(symbol: "macwindow.on.rectangle", help: "Detach: the mixer in its own window", id: "detach") { shell.detach() }
+            // v18: the header never cuts a word. One row when the width allows, else two, else three (in the 640 pt panel of
+            // the menu bar v17 showed "AA M", "Duc k dep th" and two buttons as "…").
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { title; Spacer(minLength: 8); levels; actions; icons }
+                VStack(spacing: 6) {
+                    HStack(spacing: 12) { title; Spacer(minLength: 8); icons }
+                    HStack(spacing: 12) { levels; Spacer(minLength: 8); actions }
                 }
-                GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }.pressHover()
-                QuitX().pressHover()
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) { title; Spacer(minLength: 8); icons }
+                    HStack(spacing: 12) { levels; Spacer(minLength: 0) }
+                    HStack(spacing: 12) { actions; Spacer(minLength: 0) }
+                }
             }.padding(.horizontal, 12).padding(.vertical, 7)
             if !m.conflict.isEmpty { Text(m.conflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }

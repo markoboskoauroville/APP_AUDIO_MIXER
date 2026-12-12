@@ -38,7 +38,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         item = it
         pop.behavior = .transient
         pop.delegate = self
-        pop.contentViewController = NSHostingController(rootView: Root(inWindow: false).frame(width: 640, height: 500))
+        pop.contentViewController = NSHostingController(rootView: Root(inWindow: false).frame(width: 720, height: 520))
         // the plugin drawer lives in the window: asked for while attached (a strip's effect, the panel button, the API),
         // the mixer detaches so the plugin has room
         Mixer.shared.$drawerOpen.receive(on: DispatchQueue.main).sink { [weak self] open in
