@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 19
+let VERSION = 20
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -206,7 +206,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main struct AppAudioMixer: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var d
     // v17: no SwiftUI window; the one window is Shell's (detached mixer), the panel is the menu-bar popover
-    var body: some Scene { Settings { EmptyView() } }
+    // v20: the Settings scene's own "Settings…" (⌘,) opened an empty window; it now opens the mixer's window, whose gear holds
+    // the app's settings (Check for an update, Uninstall). No empty window anywhere.
+    var body: some Scene {
+        Settings { EmptyView() }
+            .commands { CommandGroup(replacing: .appSettings) { Button("Settings…") { Shell.shared.detach() }.keyboardShortcut(",") } }
+    }
 }
 
 /// "E16": green = the OXI E16 controls this mixer and shows its colours; amber = switched on, the E16 is not there; grey = off.
