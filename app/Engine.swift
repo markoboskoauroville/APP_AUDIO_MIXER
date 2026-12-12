@@ -89,7 +89,8 @@ final class Mixer: ObservableObject {
         let n = s.name.lowercased()
         return !duckExceptNames.contains { n.contains($0.lowercased()) }
     }
-    func effective(_ s: Strip) -> Float { s.mute ? 0 : Self.lin(s.db) * (ducked(s) ? Self.lin(duckDb) : 1) }
+    // the bottom of the fader (-60) is silence, not a quiet -60 dB (v14)
+    func effective(_ s: Strip) -> Float { (s.mute || s.db <= -59.9) ? 0 : Self.lin(s.db) * (ducked(s) ? Self.lin(duckDb) : 1) }
     func apply() { for s in strips { s.dsp.target = effective(s) } }
 
     func set(_ s: Strip, db: Float? = nil, mute: Bool? = nil) {
@@ -205,7 +206,15 @@ final class Mixer: ObservableObject {
             if s.tapID != kAudioObjectUnknown { teardown(s) }
             if Date().timeIntervalSince(s.lastSound) > 600 { strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes
         }
-        if changed { strips.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
+        // v14: every app keeps its place (and so its E16 knob) for good: a new app goes to the end, nothing shifts when
+        // another app starts or stops sounding. Until v13 the strips were sorted by name, so a new app pushed the others
+        // one knob to the right (Marko, 12.12.2026: "these apps are somehow mixed").
+        if changed {
+            var order = UserDefaults.standard.stringArray(forKey: "order") ?? []
+            for st in strips where !order.contains(st.id) { order.append(st.id) }
+            UserDefaults.standard.set(order, forKey: "order")
+            strips.sort { (order.firstIndex(of: $0.id) ?? 9999) < (order.firstIndex(of: $1.id) ?? 9999) }
+        }
         apply()
     }
 

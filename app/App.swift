@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 13
+let VERSION = 14
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
