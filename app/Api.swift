@@ -121,7 +121,8 @@ final class Api {
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["detached": Shell.shared.detached, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
-                         "master": Master.shared.json, "e16": e16Summary()])
+                         "master": Master.shared.json, "e16": e16Summary(),
+                         "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit]])
         case ("POST", "/master"):
             let ms = Master.shared
             if let v = r.body["volume"] as? NSNumber {

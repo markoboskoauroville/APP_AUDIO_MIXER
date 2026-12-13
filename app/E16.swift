@@ -183,7 +183,7 @@ struct E16Brightness: View {
                 Image(systemName: e.brightness < 0.35 ? "moon.fill" : "sun.max.fill").font(.system(size: 11)).foregroundStyle(.orange)
                 Text("E16 LEDs").font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 6)
-                Text("\(pct) %").font(.system(size: 12, weight: .semibold, design: .monospaced)).foregroundStyle(.orange)
+                Text("\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.orange)
             }
             HStack(alignment: .top, spacing: 12) {
                 Fader(db: Binding(get: { Float(e.brightness) }, set: { e.setBrightness(Double($0)) }), tint: .orange,

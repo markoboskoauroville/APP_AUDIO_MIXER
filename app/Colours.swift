@@ -25,10 +25,11 @@ enum E16Palette {
             + K.rgb.map { [Int(($0.0 * 127).rounded()), Int(($0.1 * 127).rounded()), Int(($0.2 * 127).rounded())] }
     ]
     static func color(_ c: [Int]) -> Color { Color(red: Double(c[0]) / 127, green: Double(c[1]) / 127, blue: Double(c[2]) / 127) }
-    /// black writing on a light colour, white on a dark one
+    /// black writing on a light colour, white on a dark one. v22: 0.72, so the app's own six (green, orange ...) keep their
+    /// white writing as until v20; v21's 0.62 turned the default green and orange black.
     static func ink(_ c: [Int]) -> Color {
         let l = (0.2126 * Double(c[0]) + 0.7152 * Double(c[1]) + 0.0722 * Double(c[2])) / 127
-        return l > 0.62 ? .black : .white
+        return l > 0.72 ? .black : .white
     }
 }
 
@@ -62,6 +63,8 @@ extension Mixer {
 }
 
 /// Right-click (or Control-click) on the view it lies over; a plain click goes through to the control under it.
+/// Two ways in (v22): an event monitor, and AppKit's own hit test, which answers "here" only for a right click. In v21 the
+/// monitor alone opened the E16 popup but not the colour picker of a strip inside the strips' ScrollView (13.12.2026).
 struct RightClick: NSViewRepresentable {
     let action: () -> Void
     func makeNSView(context: Context) -> RightClickView { let v = RightClickView(); v.action = action; return v }
@@ -70,7 +73,19 @@ struct RightClick: NSViewRepresentable {
 final class RightClickView: NSView {
     var action: (() -> Void)?
     private var monitor: Any?
-    override func hitTest(_ p: NSPoint) -> NSView? { nil }
+    /// for GET /status: right clicks the monitors saw in their window, and how many opened something (by which way)
+    static var seen = 0, byMonitor = 0, byHit = 0
+    private static func isRight(_ e: NSEvent) -> Bool {
+        e.type == .rightMouseDown || e.type == .rightMouseUp || ((e.type == .leftMouseDown || e.type == .leftMouseUp) && e.modifierFlags.contains(.control))
+    }
+    override func hitTest(_ p: NSPoint) -> NSView? {
+        guard let e = NSApp.currentEvent, RightClickView.isRight(e), !isHiddenOrHasHiddenAncestor else { return nil }
+        return frame.contains(p) ? self : nil
+    }
+    override func rightMouseDown(with e: NSEvent) { RightClickView.byHit += 1; action?() }
+    override func mouseDown(with e: NSEvent) {
+        if e.modifierFlags.contains(.control) { RightClickView.byHit += 1; action?() } else { super.mouseDown(with: e) }
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
@@ -78,8 +93,10 @@ final class RightClickView: NSView {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
             guard let self, let w = self.window, e.window === w, !self.isHiddenOrHasHiddenAncestor else { return e }
             if e.type == .leftMouseDown && !e.modifierFlags.contains(.control) { return e }
+            RightClickView.seen += 1
             let p = self.convert(e.locationInWindow, from: nil)
             guard self.bounds.contains(p) else { return e }
+            RightClickView.byMonitor += 1
             let a = self.action
             DispatchQueue.main.async { a?() }
             return nil
