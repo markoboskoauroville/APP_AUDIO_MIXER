@@ -166,14 +166,16 @@ extension Mixer {
     private static var glideLast: CFTimeInterval = 0
     /// v23, for GET /e16/log: MASTER's glide frame by frame (time, target, position written)
     static var masterTrace: [(Double, Double, Double)] = []
-    func masterTarget() -> Float { Mixer.glides[Master.id].map { Float($0.target) } ?? Master.shared.vol }
+    func masterTarget() -> Float { Mixer.glides[Master.id].map { Float($0.target) } ?? (Master.shared.deviceVolume() ?? Master.shared.vol) }
     func stopMasterGlide() { Mixer.glides[Master.id] = nil }
     func glideMaster(to v: Float) {
         let ms = Master.shared
         guard ms.settable else { return }
         if ms.mute && v > ms.vol { ms.set(mute: false) }
         let t = CGFloat(max(0, min(1, v)))
-        if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = CGFloat(ms.vol); Mixer.glides[Master.id] = g }
+        // v24: a new glide starts where the DEVICE is (the fader can be behind a change from outside that came in as an
+        // echo while this app was writing: in v23 that made a 25 % jump at a glide's start)
+        if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = CGFloat(ms.deviceVolume() ?? ms.vol); Mixer.glides[Master.id] = g }
         startGlideTimer()
     }
     private func startGlideTimer() {
@@ -211,7 +213,10 @@ extension Mixer {
         for (id, g) in Mixer.glides {
             if id == Master.id {
                 var x = Mixer.spring(g, g.pos ?? CGFloat(Master.shared.vol), dt)
-                if abs(g.target - x) < 0.0005 && abs(g.vel) < 0.005 { x = g.target; Mixer.glides[id] = nil }
+                if abs(g.target - x) < 0.0005 && abs(g.vel) < 0.005 {
+                    x = g.target; Mixer.glides[id] = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Master.shared.read() }   // the fader follows the device again
+                }
                 x = max(0, min(1, x)); g.pos = x
                 Master.shared.write(vol: Float(x))
                 Mixer.masterTrace.append((CACurrentMediaTime(), Double(g.target), Double(x)))
