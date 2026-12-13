@@ -94,7 +94,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     /// back into the menu bar; `showPanel` drops the panel at once so the mixer does not seem gone
     func attach(showPanel: Bool = true) {
         setDetached(false)
-        if let w = window { w.saveFrame(usingName: Shell.frameName); w.orderOut(nil) }
+        if let w = window { w.saveFrame(usingName: Shell.frameName); Shell.keepFrame(w); w.orderOut(nil) }
         guard showPanel, let b = item?.button else { return }
         DispatchQueue.main.async {
             self.pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true)
@@ -135,6 +135,10 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         w.collectionBehavior.insert(.fullScreenAuxiliary)
         w.delegate = self
         if !w.setFrameUsingName(Shell.frameName) { w.center() }       // size, place and screen as they were
+        // v31: AppKit's autosave matches the saved screen by its visible frame; when that differs at start (seen 13.12.2026 with
+        // the BenQ beside the MacBook) it put the window on the other screen. AAM keeps the frame itself, in global
+        // coordinates, and puts it back exactly whenever a screen still shows it.
+        if let f = Shell.savedFrame() { w.setFrame(f, display: false) }
         w.setFrameAutosaveName(Shell.frameName)
         window = w
         return w
@@ -192,7 +196,18 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     func windowDidEnterFullScreen(_ n: Notification) { enforceOneTitle() }
     func windowDidExitFullScreen(_ n: Notification) { enforceOneTitle() }
 
-    func willQuit() { if detached, let w = window { w.saveFrame(usingName: Shell.frameName) } }
+    func willQuit() { if detached, let w = window { w.saveFrame(usingName: Shell.frameName); Shell.keepFrame(w) } }
+    // v31: the window's frame kept by AAM (preference windowFrame), restored only if it lies on a screen that is there now
+    static func keepFrame(_ w: NSWindow) { UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: "windowFrame") }
+    static func savedFrame() -> NSRect? {
+        guard let t = UserDefaults.standard.string(forKey: "windowFrame") else { return nil }
+        let f = NSRectFromString(t)
+        guard f.width >= 300, f.height >= 300 else { return nil }
+        let title = NSRect(x: f.minX, y: f.maxY - 30, width: f.width, height: 30)         // the title bar must be reachable
+        return NSScreen.screens.contains { $0.frame.intersects(title) } ? f : nil
+    }
+    func windowDidMove(_ n: Notification) { if let w = n.object as? NSWindow, w.isVisible { Shell.keepFrame(w) } }
+    func windowDidEndLiveResize(_ n: Notification) { if let w = n.object as? NSWindow { Shell.keepFrame(w) } }
 }
 
 /// Pressable controls highlight (MANTRA_MANIFEST modules/workflow-interface.md, 10.11.2026): a light fill and a hairline on
