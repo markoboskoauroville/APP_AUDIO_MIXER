@@ -97,6 +97,7 @@ final class Mixer: ObservableObject {
     var duckExceptNames: [String] = []
     var duckUntil = Date.distantPast
     private var scanTimer: Timer?, meterTimer: Timer?
+    private var restored = false                // v30: the first scan has brought back the strips of the last run
     private let io = DispatchQueue(label: "mixer.io", qos: .userInteractive)
 
     func start() {
@@ -253,11 +254,17 @@ final class Mixer: ObservableObject {
         refreshOuts()
         let out = Self.defaultOutputUID()
         var changed = false
+        // v30: the strips shown when AAM last ran come back at its start, sounding or not (their app still has audio objects),
+        // so the E16 knobs are the same after a restart; until v29 only the apps sounding at that moment got a strip back and
+        // every knob after a missing one moved left.
+        let shown = Set(UserDefaults.standard.stringArray(forKey: "shown") ?? [])
         for (id, g) in groups {
             var s = strips.first { $0.id == id }
             if s == nil {
-                guard g.running else { continue }                 // a strip appears when the app first makes sound
+                let back = !restored && shown.contains(id)
+                guard g.running || back else { continue }        // a strip appears when the app first makes sound
                 let st = Strip(id: id, name: g.name, icon: g.icon, db: UserDefaults.standard.object(forKey: "db." + id) as? Float ?? 0)
+                if back { st.lastSound = Date() }                 // the ten minutes before it goes count from now
                 strips.append(st); s = st; changed = true; restoreRack(st)
             }
             guard let strip = s else { continue }
@@ -280,7 +287,9 @@ final class Mixer: ObservableObject {
             for st in strips where !order.contains(st.id) { order.append(st.id) }
             UserDefaults.standard.set(order, forKey: "order")
             strips.sort { (order.firstIndex(of: $0.id) ?? 9999) < (order.firstIndex(of: $1.id) ?? 9999) }
+            UserDefaults.standard.set(strips.map { $0.id }, forKey: "shown")
         }
+        restored = true
         apply()
     }
 
