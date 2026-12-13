@@ -311,10 +311,8 @@ struct E16Button: View {
     @State private var bright = false
     var body: some View {
         Button { bright.toggle() } label: {
-            HStack(spacing: 3) {
-                Image(systemName: e.ledsMuted ? "lightbulb.slash" : "lightbulb.fill").font(.system(size: 9))
-                Text("E16").font(.system(size: 11, weight: .bold))
-            }.frame(width: 50, height: 20)
+            // v27b (Marko, 13.12.2026: "just make it the same as before, same look"): the v26 badge, word only
+            Text("E16").font(.system(size: 11, weight: .bold)).frame(width: 38, height: 20)
                 .background(e.connected ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 4))
                 .foregroundStyle(.black)
         }.buttonStyle(.plain)

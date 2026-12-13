@@ -344,24 +344,33 @@ struct E16Brightness: View {
                         .opacity(e.ledsMuted ? 0.45 : 1)
                     SegmentMeter(v: e.ledLevel).padding(.vertical, 12)
                 }.frame(height: 200)
-                // the LEDS label is the mute, as a channel's name tile is its on/off
-                Button { e.setLedsMuted(!e.ledsMuted) } label: {
-                    Text(e.ledsMuted ? "LEDS OFF" : "LEDS").font(.system(size: 11, weight: .bold)).tracking(1)
-                        .frame(width: 84, height: 28)
-                        .background(e.ledsMuted ? Color(white: 0.28) : Color.orange.opacity(0.9), in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(e.ledsMuted ? Color(white: 0.55) : .black)
-                }.buttonStyle(.plain).pressHover()
-                    .help(e.ledsMuted ? "The E16's lights are off (every ring dark). Click: back to \(pct) %." : "Click: every light on the E16 off. The slider sets how bright they are.")
-            }
-            Divider().overlay(K.line)
-            Toggle(isOn: Binding(get: { e.screen >= 0.5 }, set: { e.setScreen(on: $0) })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("SCREEN").font(.system(size: 11, weight: .bold)).tracking(1)
-                    Text(e.screen >= 0.5 ? "on: the labels are shown" : "off: the screen is blank").font(.system(size: 9)).foregroundStyle(K.dim)
+                // v27b (Marko, 13.12.2026: "for switching off the display next to LED mute, it should be the same, exactly the same
+                // design button, so I can just click left, right"): one row, the same button twice: left = the LEDs, right = the screen
+                HStack(spacing: 8) {
+                    LightButton(name: "LEDS", lit: !e.ledsMuted,
+                                help: e.ledsMuted ? "The E16's lights are off (every ring dark). Click: back to \(pct) %." : "Click: every light on the E16 off. The slider sets how bright they are.") { e.setLedsMuted(!e.ledsMuted) }
+                    LightButton(name: "SCREEN", lit: e.screen >= 0.5,
+                                help: e.screen >= 0.5 ? "The E16's screen shows the labels. Click: the screen blank." : "The E16's screen is blank. Click: the labels back.") { e.setScreen(on: e.screen < 0.5) }
                 }
-            }.toggleStyle(.switch).tint(.orange).controlSize(.small)
+            }
         }
         .padding(14).frame(width: 200).background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+    }
+}
+
+/// v27b: the E16 popup's on/off button (LEDS, SCREEN): one component, lit orange = on, grey with "OFF" = off
+struct LightButton: View {
+    let name: String
+    let lit: Bool
+    let help: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(lit ? name : name + " OFF").font(.system(size: 10, weight: .bold)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.8)
+                .frame(width: 80, height: 28)
+                .background(lit ? Color.orange.opacity(0.9) : Color(white: 0.28), in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(lit ? Color.black : Color(white: 0.55))
+        }.buttonStyle(.plain).pressHover().help(help)
     }
 }
 
