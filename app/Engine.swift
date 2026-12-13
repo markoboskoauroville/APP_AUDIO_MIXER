@@ -41,7 +41,12 @@ final class Strip: ObservableObject, Identifiable {
     var builtFor: [AudioObjectID] = [], builtOut = ""
     var lastSound = Date.distantPast
     @Published var outUID: String           // "" = the Mac's default output; else the UID of the strip's own device (v16)
-    init(id: String, name: String, icon: NSImage?, db: Float) { self.id = id; self.name = name; self.icon = icon; self.db = db; self.outUID = UserDefaults.standard.string(forKey: "out." + id) ?? "" }
+    @Published var colour: [Int]?           // v21: the colour Marko chose (0-127 each, the E16's numbers); nil = the app's default
+    init(id: String, name: String, icon: NSImage?, db: Float) {
+        self.id = id; self.name = name; self.icon = icon; self.db = db
+        self.outUID = UserDefaults.standard.string(forKey: "out." + id) ?? ""
+        self.colour = UserDefaults.standard.array(forKey: "colour." + id) as? [Int]
+    }
 }
 
 final class Mixer: ObservableObject {
@@ -116,17 +121,24 @@ final class Mixer: ObservableObject {
 
     private func meters() {
         if duckDb < 0 && Date() > duckUntil { unduck() }         // a duck nobody took back ends by itself
+        func show(_ p: Float, _ old: Float) -> Float {
+            let v = p <= 0.00001 ? 0 : max(0, min(1, (20 * log10f(p) + 60) / 60))      // -60 dB ... 0 dB
+            return v >= old ? v : max(v, old - 0.04)                                    // falls back slowly
+        }
+        var ml: Float = 0, mr: Float = 0
         for s in strips {
             let l = s.dsp.peakL, r = s.dsp.peakR
             s.dsp.peakL = 0; s.dsp.peakR = 0
-            func show(_ p: Float, _ old: Float) -> Float {
-                let v = p <= 0.00001 ? 0 : max(0, min(1, (20 * log10f(p) + 60) / 60))      // -60 dB ... 0 dB
-                return v >= old ? v : max(v, old - 0.04)                                    // falls back slowly
-            }
             let nl = show(l, s.meterL), nr = show(r, s.meterR)
             if nl != s.meterL { s.meterL = nl }; if nr != s.meterR { s.meterR = nr }
             if l > 0.0005 || r > 0.0005 { s.lastSound = Date() }
+            // v21: MASTER's meter is the loudest app after its fader: what this mixer hands the output (nothing is captured
+            // for it; the system volume comes after it)
+            ml = max(ml, l * s.dsp.cur); mr = max(mr, r * s.dsp.cur)
         }
+        let ms = Master.shared
+        let ql = show(ml, ms.meterL), qr = show(mr, ms.meterR)
+        if ql != ms.meterL { ms.meterL = ql }; if qr != ms.meterR { ms.meterR = qr }
     }
 
     // MARK: who makes sound

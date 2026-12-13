@@ -5,7 +5,7 @@
 import SwiftUI
 import AppKit
 
-let VERSION = 20
+let VERSION = 21
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -31,34 +31,60 @@ struct Meter: View {
     }
 }
 
+/// what a fader's travel means (v21): dB for the app strips, a plain 0...1 for MASTER (the Mac's volume) and for the E16's
+/// LED brightness. One Fader for all of them, never a second copy.
+struct FaderScale {
+    let lo: Float, hi: Float
+    let marks: [Float]
+    let strong: Float?                 // the mark drawn brighter (0 dB)
+    let home: Float?                   // where a double click sends it (nil = nowhere)
+    let pos: (Float) -> CGFloat
+    let val: (CGFloat) -> Float
+    static let db = FaderScale(lo: -60, hi: 6, marks: [6, 0, -10, -20, -40], strong: 0, home: 0, pos: Fader.pos, val: Fader.val)
+    static func linear(_ lo: Float, _ hi: Float, home: Float?) -> FaderScale {
+        let span = hi - lo
+        let marks: [Float] = [0.25, 0.5, 0.75, 1].map { lo + span * $0 }
+        return FaderScale(lo: lo, hi: hi, marks: marks, strong: nil, home: home,
+                          pos: { v in CGFloat((v - lo) / span) }, val: { p in lo + Float(p) * span })
+    }
+}
+
 /// a vertical fader, -60 (off) at the bottom, 0 dB at 80 % of the travel, +6 at the top; double click = 0 dB
 struct Fader: View {
     @Binding var db: Float
     @State private var lastTap = Date.distantPast
     let tint: Color
+    let scale: FaderScale
+    /// explicit: the private @State would make the memberwise init file-private, and E16.swift uses this fader too
+    init(db: Binding<Float>, tint: Color, scale: FaderScale = .db) { _db = db; self.tint = tint; self.scale = scale }
     static func pos(_ db: Float) -> CGFloat { db >= 0 ? 0.8 + CGFloat(db) / 6 * 0.2 : max(0, 0.8 * CGFloat(1 + db / 60)) }
     static func val(_ p: CGFloat) -> Float { p >= 0.8 ? Float((p - 0.8) / 0.2 * 6) : Float(p / 0.8 - 1) * 60 }
     var body: some View {
         GeometryReader { g in
             let h = g.size.height - 34
+            let sc = scale
             ZStack(alignment: .top) {
                 RoundedRectangle(cornerRadius: 2).fill(K.well).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17)
-                ForEach([6, 0, -10, -20, -40], id: \.self) { m in
-                    HStack(spacing: 3) { Rectangle().fill(Color.white.opacity(m == 0 ? 0.6 : 0.25)).frame(width: 9, height: 1); Spacer() }
-                        .offset(y: 17 + h * (1 - Self.pos(Float(m))))
+                ForEach(sc.marks, id: \.self) { m in
+                    let strong = sc.strong == m
+                    HStack(spacing: 3) { Rectangle().fill(Color.white.opacity(strong ? 0.6 : 0.25)).frame(width: 9, height: 1); Spacer() }
+                        .offset(y: 17 + h * (1 - sc.pos(m)))
                 }
                 RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
                     .overlay(Rectangle().fill(tint).frame(height: 3))
                     .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 2, y: 2)
-                    .offset(y: h * (1 - Self.pos(db)))
+                    .offset(y: h * (1 - max(0, min(1, sc.pos(db)))))
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { e in db = max(-60, min(6, Self.val(max(0, min(1, 1 - (e.location.y - 17) / h))))) }
-                .onEnded { e in                                   // a double click puts the fader back on 0 dB
-                    guard abs(e.translation.height) < 3, abs(e.translation.width) < 3 else { return }
-                    if Date().timeIntervalSince(lastTap) < 0.4 { db = 0; lastTap = .distantPast } else { lastTap = Date() }
+                .onChanged { e in
+                    let p = max(0, min(1, 1 - (e.location.y - 17) / h))
+                    db = max(sc.lo, min(sc.hi, sc.val(p)))
+                }
+                .onEnded { e in                                   // a double click puts the fader back home (0 dB)
+                    guard abs(e.translation.height) < 3, abs(e.translation.width) < 3, let home = sc.home else { return }
+                    if Date().timeIntervalSince(lastTap) < 0.4 { db = home; lastTap = .distantPast } else { lastTap = Date() }
                 })
         }
     }
@@ -67,8 +93,10 @@ struct Fader: View {
 struct StripView: View {
     @ObservedObject var s: Strip
     @ObservedObject var m = Mixer.shared
-    let tint: Color
+    @State private var picking = false
     var body: some View {
+        let tint = m.tint(s.id)
+        let tile = m.rgb7(s.id)
         VStack(spacing: 6) {
             Group { if let i = s.icon { Image(nsImage: i).resizable() } else { Image(systemName: "waveform").resizable().scaledToFit().padding(6) } }
                 .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
@@ -83,13 +111,16 @@ struct StripView: View {
             Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
             // a click greys it out and the channel is silent; a click again brings it back.
+            // v21: a right click on the name tile chooses the channel's colour (the E16's colours), kept for this app
             Button { m.set(s, mute: !s.mute) } label: {
                 Text(s.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
                     .frame(width: 74, height: 34)
                     .background(s.mute ? Color(white: 0.28) : tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(s.mute ? Color(white: 0.55) : .white)
+                    .foregroundStyle(s.mute ? Color(white: 0.55) : E16Palette.ink(tile))
             }.buttonStyle(.plain).pressHover()
-                .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on." : "\(s.name): click to switch the channel off.") : s.error)
+                .overlay(RightClick { picking = true })
+                .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
+                .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
         }
         .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
@@ -173,13 +204,18 @@ struct Root: View {
             }.padding(.horizontal, 12).padding(.vertical, 7)
             if !m.conflict.isEmpty { Text(m.conflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
-            if m.strips.isEmpty {
-                Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(m.strips.enumerated()), id: \.element.id) { i, s in StripView(s: s, tint: K.colours[i % K.colours.count]) }
-                    }.padding(10)
+            // v21: MASTER first on the left, then a wider gap and a hairline, then the apps (they scroll, MASTER stays)
+            HStack(spacing: 0) {
+                MasterStrip().padding(.leading, 10).padding(.vertical, 10)
+                Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
+                if m.strips.isEmpty {
+                    Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(m.strips) { s in StripView(s: s) }
+                        }.padding(.vertical, 10).padding(.trailing, 10)
+                    }
                 }
             }
         }
@@ -189,7 +225,7 @@ struct Root: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
-        Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
+        Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
         // v17 detachable into its own window (Detach.swift)
         Shell.shared.start()
@@ -215,14 +251,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// "E16": green = the OXI E16 controls this mixer and shows its colours; amber = switched on, the E16 is not there; grey = off.
+/// v21: a right click opens the brightness of all its LEDs (E16Brightness, in E16.swift); a click stays the switch.
 struct E16Button: View {
     @ObservedObject var e = E16Link.shared
+    @State private var bright = false
     var body: some View {
         Button { e.toggle() } label: {
             Text("E16").font(.system(size: 11, weight: .bold)).frame(width: 38, height: 20)
                 .background(e.on ? (e.connected ? Color.green : Color.orange) : K.well, in: RoundedRectangle(cornerRadius: 4))
                 .foregroundStyle(e.on ? .black : K.dim)
         }.buttonStyle(.plain)
-        .help(e.on ? (e.connected ? "The OXI E16 controls this mixer: knob = fader, push = channel off or on. Click to give the E16 back." : "E16 is on, but the OXI E16 was not found. It connects when it is plugged in.") : "Use the OXI E16 as this mixer's controller")
+        .overlay(RightClick { bright = true })
+        .popover(isPresented: $bright, arrowEdge: .bottom) { E16Brightness() }
+        .help(e.on ? (e.connected ? "The OXI E16 controls this mixer: knob 1 = MASTER, knobs 5-16 = the apps. Click to give the E16 back. Right-click: LED brightness." : "E16 is on, but the OXI E16 was not found. It connects when it is plugged in. Right-click: LED brightness.") : "Use the OXI E16 as this mixer's controller. Right-click: LED brightness.")
+    }
+}
+
+/// v21 MASTER: the Mac's own volume (Master.swift), the first strip, in the same look as the app strips. Nothing is captured.
+struct MasterStrip: View {
+    @ObservedObject var ms = Master.shared
+    @ObservedObject var m = Mixer.shared
+    @State private var picking = false
+    var body: some View {
+        let tint = m.tint(Master.id)
+        let tile = m.rgb7(Master.id)
+        let level = ms.mute ? "muted" : "\(Int((ms.vol * 100).rounded())) %"
+        VStack(spacing: 6) {
+            Image(systemName: ms.mute ? "speaker.slash.fill" : "speaker.wave.3.fill").font(.system(size: 18)).frame(width: 30, height: 30)
+                .foregroundStyle(ms.mute ? K.dim : tint)
+            Text(ms.settable ? level : "fixed").font(.system(size: 11, weight: .medium).monospacedDigit())
+                .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
+            Text(ms.device.isEmpty ? "no output" : ms.device).font(.system(size: 9, weight: .medium)).lineLimit(1).foregroundStyle(K.dim)
+                .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
+            Text("SYSTEM").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 70, height: 16)
+                .background(K.well.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
+            HStack(spacing: 5) {
+                HStack(spacing: 2) { Meter(v: ms.meterL); Meter(v: ms.meterR) }.padding(.vertical, 17)
+                    .help("The loudest app after its fader: what this mixer hands the output, before the system volume")
+                Fader(db: Binding(get: { ms.vol }, set: { ms.set(vol: $0) }), tint: tint, scale: .linear(0, 1, home: nil)).frame(width: 40)
+                    .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35)
+            }.frame(maxHeight: .infinity)
+            Text(ms.settable ? " " : "No volume on this device").font(.system(size: 9, weight: .medium)).foregroundStyle(.orange)
+                .lineLimit(2).multilineTextAlignment(.center).frame(width: 78, height: ms.settable ? 12 : 24).minimumScaleFactor(0.7)
+            Button { ms.set(mute: !ms.mute) } label: {
+                Text("MASTER").font(.system(size: 11, weight: .bold)).tracking(1)
+                    .frame(width: 74, height: 34)
+                    .background(ms.mute ? Color(white: 0.28) : tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(ms.mute ? Color(white: 0.55) : E16Palette.ink(tile))
+            }.buttonStyle(.plain).pressHover().disabled(!ms.canMute)
+                .overlay(RightClick { picking = true })
+                .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
+                .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
+        }
+        .padding(.vertical, 10).frame(width: 86)
+        .background(K.strip, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(tint.opacity(0.35), lineWidth: 1))
     }
 }

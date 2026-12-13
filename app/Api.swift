@@ -90,9 +90,14 @@ final class Api {
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.error,
                 "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass] as [String: Any] },
+                "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
                 "rack": ["ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
+    }
+    private func e16Summary() -> [String: Any] {
+        let e = E16Link.shared
+        return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
@@ -106,12 +111,45 @@ final class Api {
                          "GET /effects": "every Audio Unit effect on this Mac",
                          "POST /fx": "{app, add?: effect name} or {app, index, do: open|bypass|remove}  the rack of one app",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
-                         "GET /status": "version, duck state, permission text, window {detached, top}",
+                         "GET /status": "version, duck state, permission text, window {detached, top}, master, e16",
+                         "POST /master": "{volume?: 0...1, mute?: bool}  MASTER: the Mac's own output volume (nothing captured)",
+                         "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
+                         "POST /e16": "{brightness?: 0.05...1, on?: bool}",
+                         "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
                          "POST /window": "{detached?: bool, top?: bool}  the mixer in its own window or in the menu bar; TOP keeps the window above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
-                         "window": ["detached": Shell.shared.detached, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any]])
+                         "window": ["detached": Shell.shared.detached, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
+                         "master": Master.shared.json, "e16": e16Summary()])
+        case ("POST", "/master"):
+            let ms = Master.shared
+            if let v = r.body["volume"] as? NSNumber {
+                guard ms.settable else { return fail("the output \(ms.device) has no volume this app can set", 409) }
+                ms.set(vol: v.floatValue)
+            }
+            if let mu = r.body["mute"] as? Bool { ms.set(mute: mu) }
+            ms.read()
+            return json(["ok": true, "master": ms.json])
+        case ("GET", "/e16"):
+            let l = E16Link.shared.shown
+            var o = e16Summary()
+            o["title"] = l.title; o["labels"] = l.labels
+            o["rings"] = l.rings.map { ["r": $0.r, "g": $0.g, "b": $0.b, "amount": $0.amount] as [String: Any] }
+            return json(o)
+        case ("POST", "/e16"):
+            let e = E16Link.shared
+            if let b = r.body["brightness"] as? NSNumber { e.setBrightness(b.doubleValue) }
+            if let on = r.body["on"] as? Bool, on != e.on { e.toggle() }
+            return json(e16Summary())
+        case ("POST", "/colour"):
+            guard let q = r.body["app"] as? String else { return fail("app missing") }
+            var id = Master.id
+            if q.lowercased() != Master.id { guard let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }; id = s.id }
+            if r.body["default"] as? Bool == true { m.setColour(id, nil) }
+            else if let c = r.body["rgb"] as? [NSNumber], c.count == 3 { m.setColour(id, c.map { $0.intValue }) }
+            else { return fail("rgb: [r, g, b] (0-127 each) or default: true") }
+            return json(["ok": true, "app": id, "colour": m.rgb7(id), "colour_custom": m.custom(id)])
         case ("POST", "/window"):
             let sh = Shell.shared
             if let d = r.body["detached"] as? Bool { if d { sh.detach() } else { sh.attach(showPanel: false) } }
