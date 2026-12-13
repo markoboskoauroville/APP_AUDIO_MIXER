@@ -24,7 +24,26 @@ final class E16Link: ObservableObject {
     /// v21 (Marko, 13.12.2026: "the master brightness for the whole controller for LEDs. In the nighttime, they don't kill my
     /// eyes"): 5 ... 100 %, every colour sent to the E16 is multiplied by it. Kept.
     @Published var brightness: Double = UserDefaults.standard.object(forKey: "e16Brightness") as? Double ?? 1
-    static let minBrightness = 0.05
+    /// v25 (Marko, 13.12.2026: "there is no zero. I want to come so far so the LEDs are dark in dark"): 0 = every LED off
+    static let minBrightness = 0.0
+    /// v25 (Marko: "If brightness of the screen can be controlled, matrix display screen, then I need two faders"): the E16's
+    /// screen. Its brightness cannot be set from the computer (OXI's Remote Mode has ENTER, EXIT, LED, LED RING and the OLED
+    /// FRAMEBUFFER, LABELS, SCANLINE, RECTANGLE, CLEAR only; no brightness or contrast; the OXI App and the firmware notes have
+    /// none either). What can be done: CLEAR = every pixel dark. So SCREEN is 0 (dark) or 100 % (on, at the E16's own
+    /// brightness). Kept; sent again on every connect.
+    @Published var screen: Double = UserDefaults.standard.object(forKey: "e16Screen") as? Double ?? 1
+    func setScreen(_ v: Double) {
+        let s = v >= 0.5 ? 1.0 : 0.0
+        if s != screen { screen = s }
+        UserDefaults.standard.set(s, forKey: "e16Screen")
+    }
+    private var screenSent: Bool?                 // what the screen shows now: labels (true), cleared (false), unknown (nil)
+    /// v25, for GET /e16: the last messages sent to the E16 (time, what, bytes)
+    static var sentLog: [(Double, String, Int)] = []
+    private func send(_ p: E16Port, _ what: String, _ bytes: [UInt8]) {
+        p.send(bytes)
+        E16Link.sentLog.append((CACurrentMediaTime(), what, bytes.count)); if E16Link.sentLog.count > 60 { E16Link.sentLog.removeFirst(E16Link.sentLog.count - 60) }
+    }
     func setBrightness(_ v: Double) {
         let b = max(E16Link.minBrightness, min(1, v))
         if b != brightness { brightness = b }
@@ -63,13 +82,13 @@ final class E16Link: ObservableObject {
             DispatchQueue.main.async {
                 self.connecting = false
                 guard self.on else { p?.exitRemote(); return }
-                self.port = p; self.last = nil
+                self.port = p; self.last = nil; self.screenSent = nil
                 self.state = p == nil ? "E16 not found" : "connected"
             }
         }
     }
     func disconnect() {
-        port?.exitRemote(); port = nil; last = nil; state = ""
+        port?.exitRemote(); port = nil; last = nil; screenSent = nil; state = ""
     }
     /// What the E16 must show now: MASTER on knob 1, the first row's other three dark, the apps from knob 5, all dimmed by
     /// the LED brightness.
@@ -77,8 +96,10 @@ final class E16Link: ObservableObject {
         let m = Mixer.shared, ms = Master.shared
         let strips = Array(m.strips.prefix(E16Link.stripKnobs))
         let k = max(E16Link.minBrightness, min(1, brightness))
+        // at 0 the ring is black AND empty: nothing on the E16 may keep a glow
         func ring(_ c: [Int], _ amount: Double) -> Ring {
-            Ring(r: Int((Double(c[0]) * k).rounded()), g: Int((Double(c[1]) * k).rounded()), b: Int((Double(c[2]) * k).rounded()), amount: amount)
+            if k <= 0.001 { return Ring(r: 0, g: 0, b: 0, amount: 0) }
+            return Ring(r: Int((Double(c[0]) * k).rounded()), g: Int((Double(c[1]) * k).rounded()), b: Int((Double(c[2]) * k).rounded()), amount: amount)
         }
         let grey = [14, 14, 14]
         var labels: [String] = [], rings: [Ring] = []
@@ -100,12 +121,20 @@ final class E16Link: ObservableObject {
         if on, port == nil, ticks % 75 == 0 { connect() }                                    // plugged in later: found within 3 s
         guard let port else { return }
         if ticks % 75 == 0, E16Port.endpoint(destinations: true, port: 1) == nil {           // unplugged
-            self.port = nil; last = nil; state = "E16 not found"; return
+            self.port = nil; last = nil; screenSent = nil; state = "E16 not found"; return
         }
         let l = look()
-        if l == last { return }
-        if last == nil || l.labels != last!.labels { port.send(E16Message.labels(title: l.title, labels: l.labels)) }
-        port.send(E16Message.rings(l.rings))
+        let screenOn = screen >= 0.5
+        if l == last && screenSent == screenOn { return }
+        if !screenOn {
+            if screenSent != false { send(port, "OLED CLEAR (screen 0)", E16Message.clear); screenSent = false }
+        } else if screenSent != true || last == nil || l.labels != last!.labels {
+            send(port, "LABELS", E16Message.labels(title: l.title, labels: l.labels)); screenSent = true
+        }
+        if l != last {
+            let lit = l.rings.filter { $0.r + $0.g + $0.b > 0 && $0.amount > 0 }.count
+            send(port, "LED RING x16, lit \(lit), brightest \(l.rings.map { max($0.r, $0.g, $0.b) }.max() ?? 0)", E16Message.rings(l.rings))
+        }
         last = l
     }
     /// v23: every message from the E16 as it arrived (time, bytes), the last 400, for GET /e16/log
@@ -240,23 +269,32 @@ extension Mixer {
 struct E16Brightness: View {
     @ObservedObject var e = E16Link.shared
     var body: some View {
-        let pct = Int((e.brightness * 100).rounded())
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: e.brightness < 0.35 ? "moon.fill" : "sun.max.fill").font(.system(size: 11)).foregroundStyle(.orange)
-                Text("E16 LEDs").font(.system(size: 12, weight: .semibold))
+                Text("E16").font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 6)
-                Text("\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.orange)
             }
-            HStack(alignment: .top, spacing: 12) {
-                Fader(db: Binding(get: { Float(e.brightness) }, set: { e.setBrightness(Double($0)) }), tint: .orange,
-                      scale: .linear(Float(E16Link.minBrightness), 1, home: 1)).frame(width: 40)
-                SegmentMeter(v: e.brightness).padding(.vertical, 12)
-            }.frame(height: 220)
-            Text(e.connected ? "Every ring of the E16. Kept." : "Every ring of the E16, when it is connected. Kept.")
-                .font(.system(size: 9)).foregroundStyle(K.dim).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            // v25: two faders, LEDS and SCREEN, each with its own LED meter
+            HStack(alignment: .top, spacing: 18) {
+                column("LEDS", e.brightness, enabled: true) { e.setBrightness(Double($0)) }
+                column("SCREEN", e.screen, enabled: true) { e.setScreen(Double($0)) }
+            }
+            Text("LEDS: every ring, 0 = all dark. SCREEN: the E16 does not accept screen brightness from the computer, so it is on or dark (0). Both kept.")
+                .font(.system(size: 9)).foregroundStyle(K.dim).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14).frame(width: 150).background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+        .padding(14).frame(width: 214).background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+    }
+    private func column(_ name: String, _ v: Double, enabled: Bool, set: @escaping (Float) -> Void) -> some View {
+        let pct = Int((v * 100).rounded())
+        return VStack(spacing: 6) {
+            Text(pct == 0 ? "off" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(pct == 0 ? K.dim : .orange)
+            HStack(alignment: .top, spacing: 10) {
+                Fader(db: Binding(get: { Float(v) }, set: set), tint: .orange, scale: .linear(0, 1, home: 1)).frame(width: 40)
+                SegmentMeter(v: v).padding(.vertical, 12)
+            }.frame(height: 220)
+            Text(name).font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(K.dim)
+        }.opacity(enabled ? 1 : 0.4).allowsHitTesting(enabled)
     }
 }
 

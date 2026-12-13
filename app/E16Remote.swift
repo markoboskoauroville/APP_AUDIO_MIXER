@@ -46,6 +46,8 @@ enum E16Message {
 
     static let enter = sysex([0x06, 0x55])
     static let exit = sysex([0x06, 0x00])
+    /// OLED CLEAR (OXI's sheet: "(0x06 optional) 0x07, no payload, clears all display pixels"). v25: the screen at 0.
+    static let clear = sysex([0x06, 0x07])
 
     static func rings(_ rings: [Ring]) -> [UInt8] {
         var raw: [UInt8] = []

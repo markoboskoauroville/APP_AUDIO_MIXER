@@ -97,7 +97,9 @@ final class Api {
     }
     private func e16Summary() -> [String: Any] {
         let e = E16Link.shared
-        return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness]
+        let t1 = E16Link.sentLog.last?.0 ?? 0
+        return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness, "screen": e.screen,
+                "sent": E16Link.sentLog.suffix(8).map { ["ago_s": ($0.0 - t1).rounded(toPlaces: 3), "what": $0.1, "bytes": $0.2] as [String: Any] }]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
@@ -114,7 +116,7 @@ final class Api {
                          "GET /status": "version, duck state, permission text, window {detached, top}, master, e16",
                          "POST /master": "{volume?: 0...1, mute?: bool}  MASTER: the Mac's own output volume (nothing captured)",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
-                         "POST /e16": "{brightness?: 0.05...1, on?: bool}",
+                         "POST /e16": "{brightness?: 0...1 (0 = every LED dark), screen?: 0 | 1 (0 = screen cleared), on?: bool}",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
                          "POST /window": "{detached?: bool, top?: bool}  the mixer in its own window or in the menu bar; TOP keeps the window above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
@@ -141,6 +143,7 @@ final class Api {
         case ("POST", "/e16"):
             let e = E16Link.shared
             if let b = r.body["brightness"] as? NSNumber { e.setBrightness(b.doubleValue) }
+            if let sc = r.body["screen"] as? NSNumber { e.setScreen(sc.doubleValue) }
             if let on = r.body["on"] as? Bool, on != e.on { e.toggle() }
             return json(e16Summary())
         case ("GET", "/e16/log"):
