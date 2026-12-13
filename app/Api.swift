@@ -3,6 +3,7 @@
 import Foundation
 import AppKit
 import Network
+import QuartzCore
 
 final class Api {
     static let shared = Api()
@@ -154,7 +155,21 @@ final class Api {
                 return o
             }
             let trace: [[Double]] = Mixer.masterTrace.suffix(Int(r.query["n"] ?? "600") ?? 600).map { [$0.0.rounded(toPlaces: 4), $0.1.rounded(toPlaces: 4), $0.2.rounded(toPlaces: 4)] }
-            return json(["midi": midi, "master_trace_t_target_written": trace, "device_volume": Master.shared.deviceVolume().map { Double($0) } ?? -1])
+            // v26: every display frame while a fader glides (time, ms since the one before, as the main thread got it), and
+            // every time a fader's cap was drawn again; a summary over the last `secs` seconds (default 10)
+            let secs = Double(r.query["secs"] ?? "10") ?? 10, now = CACurrentMediaTime()
+            let fr = FrameClock.log.filter { now - $0.0 <= secs }
+            let caps = CapTrace.times.filter { now - $0 <= secs }
+            var capGaps: [Double] = []
+            for i in 1..<max(1, caps.count) { capGaps.append((caps[i] - caps[i - 1]) * 1000) }
+            let summary: [String: Any] = ["seconds": secs, "frames": fr.count, "frame_gap_max_ms": (fr.map { $0.1 }.max() ?? 0).rounded(toPlaces: 2),
+                                          "frame_gaps_over_20ms": fr.filter { $0.1 > 20 }.count, "cap_redraws": caps.count,
+                                          "cap_gap_max_ms_within_moves": (capGaps.filter { $0 < 250 }.max() ?? 0).rounded(toPlaces: 2),
+                                          "device_writes": Master.shared.writes, "echoes": Master.shared.echoes, "outside_changes": Master.shared.outside,
+                                          "volume_conflicts": Mixer.volumeConflicts]
+            return json(["midi": midi, "master_trace_t_target_written": trace, "device_volume": Master.shared.deviceVolume().map { Double($0) } ?? -1,
+                         "frames_t_gapms": fr.suffix(600).map { [$0.0.rounded(toPlaces: 4), $0.1.rounded(toPlaces: 2)] },
+                         "cap_redraw_t": caps.suffix(1200).map { $0.rounded(toPlaces: 4) }, "smooth": summary])
         case ("POST", "/e16/inject"):
             // v23: bytes as if the E16 sent them, e.g. {"bytes": [176, 1, 1]} = knob 1 one click clockwise
             guard let b = r.body["bytes"] as? [NSNumber], b.count >= 3 else { return fail("bytes: [status, data1, data2]") }

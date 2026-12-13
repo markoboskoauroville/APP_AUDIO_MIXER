@@ -8,6 +8,7 @@ import CoreAudio
 import AudioToolbox
 import AppKit
 import Darwin
+import QuartzCore
 
 /// what the audio thread reads and writes; plain numbers, no locks
 final class DSP {
@@ -25,11 +26,16 @@ final class Strip: ObservableObject, Identifiable {
     let id: String                 // bundle identifier, or the process name
     let name: String
     let icon: NSImage?
-    @Published var db: Float       // the fader, -60 (off) ... +6
+    /// the fader, -60 (off) ... +6. v26: not published; the cap and the dB readout watch `live` only (a glide changes it every
+    /// frame and the whole column redrew with it in v25)
+    var db: Float { didSet { if live.v != db { live.v = db } } }
+    let live: Live
     @Published var mute = false
     @Published var sounding = false
-    @Published var meterL: Float = 0                        // 0...1, for the screen
-    @Published var meterR: Float = 0
+    /// 0...1, for the screen. v26: the meter in its own small object, so 25 updates a second redraw two bars, not the column
+    let levels = Levels()
+    var meterL: Float = 0 { didSet { if levels.l != meterL { levels.l = meterL } } }
+    var meterR: Float = 0 { didSet { if levels.r != meterR { levels.r = meterR } } }
     @Published var error = ""
     @Published var fx: [FXUnit] = []        // the rack, in order
     var rate: Double = 48000
@@ -43,7 +49,7 @@ final class Strip: ObservableObject, Identifiable {
     @Published var outUID: String           // "" = the Mac's default output; else the UID of the strip's own device (v16)
     @Published var colour: [Int]?           // v21: the colour Marko chose (0-127 each, the E16's numbers); nil = the app's default
     init(id: String, name: String, icon: NSImage?, db: Float) {
-        self.id = id; self.name = name; self.icon = icon; self.db = db
+        self.id = id; self.name = name; self.icon = icon; self.db = db; self.live = Live(db)
         self.outUID = UserDefaults.standard.string(forKey: "out." + id) ?? ""
         self.colour = UserDefaults.standard.array(forKey: "colour." + id) as? [Int]
     }
@@ -105,9 +111,40 @@ final class Mixer: ObservableObject {
     func apply() { for s in strips { s.dsp.target = effective(s) } }
 
     func set(_ s: Strip, db: Float? = nil, mute: Bool? = nil) {
-        if let d = db { s.db = max(-60, min(6, d)); UserDefaults.standard.set(s.db, forKey: "db." + s.id) }
+        if let d = db { s.db = max(-60, min(6, d)); saveLater("db." + s.id, s.db) }
         if let m = mute { s.mute = m }
         apply()
+    }
+    // v26: a fader is saved once, half a second after it stopped moving (v25 wrote UserDefaults on every frame of a glide)
+    private static var saves: [String: (Float, DispatchWorkItem)] = [:]
+    func saveLater(_ key: String, _ v: Float) {
+        Mixer.saves[key]?.1.cancel()
+        let w = DispatchWorkItem { UserDefaults.standard.set(v, forKey: key); Mixer.saves[key] = nil }
+        Mixer.saves[key] = (v, w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
+    }
+    func flushSaves() { for (k, e) in Mixer.saves { e.1.cancel(); UserDefaults.standard.set(e.0, forKey: k) }; Mixer.saves = [:] }
+
+    // v26: another app moved the Mac's volume while MASTER was moving (Master.heardVolume). The fader keeps AAM's value and
+    // the window says so for four seconds, instead of jumping (MIDI to Key Stroke on E16 knob 1 was such an app).
+    static var volumeConflictUntil: CFTimeInterval = 0
+    static var volumeConflicts = 0
+    static var lastOutsideVolume: Float = -1
+    func volumeConflict(_ v: Float) {
+        Mixer.volumeConflictUntil = CACurrentMediaTime() + 4; Mixer.volumeConflicts += 1; Mixer.lastOutsideVolume = v
+        updateConflict(rival: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.1) { [weak self] in self?.updateConflict(rival: nil) }
+    }
+    private static var rivalText = ""
+    func updateConflict(rival: String?) {
+        if let r = rival { Mixer.rivalText = r }
+        var parts: [String] = []
+        if !Mixer.rivalText.isEmpty { parts.append(Mixer.rivalText) }
+        if CACurrentMediaTime() < Mixer.volumeConflictUntil {
+            parts.append("Another app is changing the volume (it set \(Int((Mixer.lastOutsideVolume * 100).rounded())) % while MASTER was moving). MASTER keeps its own value. Volume keys, Control Centre or MIDI to Key Stroke?")
+        }
+        let c = parts.joined(separator: "  ")
+        updateConflict(rival: c)
     }
     func duck(db: Float?, exceptPids: [pid_t], exceptNames: [String], seconds: Double) {
         duckDb = min(0, db ?? duckDepth); duckExceptPids = Set(exceptPids); duckExceptNames = exceptNames
@@ -192,7 +229,7 @@ final class Mixer: ObservableObject {
         let me = getpid()
         let rival = NSWorkspace.shared.runningApplications.compactMap { Self.rivals[$0.bundleIdentifier ?? ""] }.first
         let c = rival.map { "\($0) is running. It is a per-app mixer too: two mixers double the sound. Quit \($0) and this mixer takes over; until then it holds no taps." } ?? ""
-        if c != conflict { conflict = c }
+        updateConflict(rival: c)
         if rival != nil { for s in strips where s.tapID != kAudioObjectUnknown { teardown(s); s.builtFor = [] }; return }
         var groups: [String: (name: String, icon: NSImage?, objs: [AudioObjectID], pids: [pid_t], running: Bool)] = [:]
         for o in Self.processObjects() {

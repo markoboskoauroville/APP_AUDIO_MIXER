@@ -40,8 +40,11 @@ final class E16Link: ObservableObject {
     private var screenSent: Bool?                 // what the screen shows now: labels (true), cleared (false), unknown (nil)
     /// v25, for GET /e16: the last messages sent to the E16 (time, what, bytes)
     static var sentLog: [(Double, String, Int)] = []
+    /// v26: the MIDI sends to the E16 leave the main thread (their own queue, in order); the rings are sent at most 25 times a
+    /// second and only when what they show changed
+    private let sendQ = DispatchQueue(label: "aam.e16.send", qos: .userInitiated)
     private func send(_ p: E16Port, _ what: String, _ bytes: [UInt8]) {
-        p.send(bytes)
+        sendQ.async { p.send(bytes) }
         E16Link.sentLog.append((CACurrentMediaTime(), what, bytes.count)); if E16Link.sentLog.count > 60 { E16Link.sentLog.removeFirst(E16Link.sentLog.count - 60) }
     }
     func setBrightness(_ v: Double) {
@@ -189,10 +192,49 @@ final class Glide {
     var target: CGFloat; var vel: CGFloat = 0; var w: CGFloat; var pos: CGFloat?
     init(target: CGFloat, w: CGFloat) { self.target = target; self.w = w }
 }
+
+/// v26: the glides are driven by the display itself (CADisplayLink of the screen, macOS 14+), not by a Timer: one step per
+/// frame the screen really shows, timed by the frame's own timestamp, so the cap moves at the screen's rate with even steps.
+/// Runs only while something glides. A Timer at 60 Hz is the fallback when there is no screen.
+final class FrameClock: NSObject {
+    static let shared = FrameClock()
+    private var link: CADisplayLink?
+    private var timer: Timer?
+    private var lastTarget: CFTimeInterval = 0
+    private var lastCall: CFTimeInterval = 0
+    var onFrame: ((CGFloat) -> Void)?
+    /// for GET /e16/log: every frame while gliding (time, ms since the frame before, as the main thread got it)
+    static var log: [(Double, Double)] = []
+    var running: Bool { link != nil || timer != nil }
+    func start() {
+        guard !running else { return }
+        lastTarget = 0; lastCall = 0
+        if let screen = Shell.shared.window?.screen ?? NSScreen.main {
+            let l = screen.displayLink(target: self, selector: #selector(frame(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common)
+            link = l
+        } else {
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step(CACurrentMediaTime()) }
+            RunLoop.main.add(t, forMode: .common); timer = t
+        }
+    }
+    func stop() { link?.invalidate(); link = nil; timer?.invalidate(); timer = nil }
+    @objc private func frame(_ l: CADisplayLink) { step(l.targetTimestamp) }
+    private func step(_ target: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        if lastCall > 0 {
+            FrameClock.log.append((now, (now - lastCall) * 1000)); if FrameClock.log.count > 1200 { FrameClock.log.removeFirst(FrameClock.log.count - 1200) }
+        }
+        lastCall = now
+        let dt = lastTarget > 0 ? CGFloat(min(0.1, max(0, target - lastTarget))) : 1.0 / 60
+        lastTarget = target
+        onFrame?(dt)
+    }
+}
+
 extension Mixer {
-    private static var glides: [String: Glide] = [:]
-    private static var glideTimer: Timer?
-    private static var glideLast: CFTimeInterval = 0
+    static var glides: [String: Glide] = [:]
     /// v23, for GET /e16/log: MASTER's glide frame by frame (time, target, position written)
     static var masterTrace: [(Double, Double, Double)] = []
     func masterTarget() -> Float { Mixer.glides[Master.id].map { Float($0.target) } ?? (Master.shared.deviceVolume() ?? Master.shared.vol) }
@@ -202,21 +244,14 @@ extension Mixer {
         guard ms.settable else { return }
         if ms.mute && v > ms.vol { ms.set(mute: false) }
         let t = CGFloat(max(0, min(1, v)))
-        // v24: a new glide starts where the DEVICE is (the fader can be behind a change from outside that came in as an
-        // echo while this app was writing: in v23 that made a 25 % jump at a glide's start)
+        // v24: a new glide starts where the DEVICE is (the fader can be behind a change from outside)
         if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = CGFloat(ms.deviceVolume() ?? ms.vol); Mixer.glides[Master.id] = g }
-        startGlideTimer()
+        startGlideClock()
     }
-    private func startGlideTimer() {
-        guard Mixer.glideTimer == nil else { return }
-        Mixer.glideLast = CACurrentMediaTime()
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            let now = CACurrentMediaTime()
-            let dt = CGFloat(min(0.1, max(0, now - Mixer.glideLast))); Mixer.glideLast = now
-            self?.glideStep(dt)
-        }
-        RunLoop.main.add(t, forMode: .common)
-        Mixer.glideTimer = t
+    private func startGlideClock() {
+        let c = FrameClock.shared
+        if c.onFrame == nil { c.onFrame = { [weak self] dt in self?.glideStep(dt) } }
+        c.start()
     }
     /// where the fader is going (its place now when it is not moving), in dB
     func glideTarget(_ s: Strip) -> Float { Mixer.glides[s.id].map { Fader.val($0.target) } ?? s.db }
@@ -224,8 +259,8 @@ extension Mixer {
     func glide(_ s: Strip, to db: Float, quick: Bool) {
         let t = Fader.pos(max(-60, min(6, db)))
         let w: CGFloat = quick ? 22 : 9                 // a turn follows the hand closely; a push takes about half a second
-        if let g = Mixer.glides[s.id] { g.target = t; g.w = w } else { Mixer.glides[s.id] = Glide(target: t, w: w) }
-        startGlideTimer()
+        if let g = Mixer.glides[s.id] { g.target = t; g.w = w } else { let g = Glide(target: t, w: w); g.pos = Fader.pos(s.db); Mixer.glides[s.id] = g }
+        startGlideClock()
     }
     /// one critically damped spring step over dt, in sub-steps of at most 1/240 s (stable at any frame time)
     private static func spring(_ g: Glide, _ x0: CGFloat, _ dt: CGFloat) -> CGFloat {
@@ -244,7 +279,7 @@ extension Mixer {
                 var x = Mixer.spring(g, g.pos ?? CGFloat(Master.shared.vol), dt)
                 if abs(g.target - x) < 0.0005 && abs(g.vel) < 0.005 {
                     x = g.target; Mixer.glides[id] = nil
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { Master.shared.read() }   // the fader follows the device again
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { Master.shared.read() }   // the fader follows the device again
                 }
                 x = max(0, min(1, x)); g.pos = x
                 Master.shared.write(vol: Float(x))
@@ -253,11 +288,13 @@ extension Mixer {
                 continue
             }
             guard let s = strips.first(where: { $0.id == id }) else { Mixer.glides[id] = nil; continue }
-            var x = Mixer.spring(g, Fader.pos(s.db), dt)                     // critically damped: no overshoot
+            // v26: the glide keeps its own position (a fader's dB is rounded nowhere, but the cap must never be read back)
+            var x = Mixer.spring(g, g.pos ?? Fader.pos(s.db), dt)                     // critically damped: no overshoot
             if abs(g.target - x) < 0.0015 && abs(g.vel) < 0.01 { x = g.target; Mixer.glides[id] = nil }
-            set(s, db: Fader.val(max(0, min(1, x))))
+            x = max(0, min(1, x)); g.pos = x
+            set(s, db: Fader.val(x))
         }
-        if Mixer.glides.isEmpty { Mixer.glideTimer?.invalidate(); Mixer.glideTimer = nil }
+        if Mixer.glides.isEmpty { FrameClock.shared.stop() }
     }
 }
 

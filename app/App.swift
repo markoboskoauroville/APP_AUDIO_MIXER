@@ -4,8 +4,9 @@
 // One strip per app that makes sound; the voice asks POST /duck and every other app goes down while it speaks.
 import SwiftUI
 import AppKit
+import QuartzCore
 
-let VERSION = 25
+let VERSION = 26
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -14,6 +15,33 @@ struct K {
     /// the strip colours as numbers: the window and the E16's rings use the same ones
     static let rgb: [(Double, Double, Double)] = [(0.20, 0.55, 0.95), (0.95, 0.62, 0.15), (0.35, 0.78, 0.40), (0.85, 0.30, 0.35), (0.65, 0.45, 0.90), (0.20, 0.75, 0.75)]
     static let colours: [Color] = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+}
+
+/// v26: a fader's value as the screen shows it, in a small object of its own: only the cap and the number watch it, so a
+/// glide redraws them and nothing else (Marko, 13.12.2026: "moving sliders smoothly ... It must be smooth.")
+final class Live: ObservableObject {
+    @Published var v: Float
+    init(_ v: Float) { self.v = v }
+}
+/// v26: a strip's two meter values, the same idea: 25 updates a second redraw the two bars only
+final class Levels: ObservableObject {
+    @Published var l: Float = 0
+    @Published var r: Float = 0
+}
+struct MeterPair: View {
+    @ObservedObject var lv: Levels
+    var body: some View { HStack(spacing: 2) { Meter(v: lv.l); Meter(v: lv.r) } }
+}
+/// a text that follows a Live value (the dB readout, MASTER's %)
+struct LiveText: View {
+    @ObservedObject var live: Live
+    let text: (Float) -> String
+    var body: some View { Text(text(live.v)) }
+}
+/// v26, for GET /e16/log: when a cap was drawn again (time), the last 2000
+enum CapTrace {
+    static var times: [Double] = []
+    static func note() { times.append(CACurrentMediaTime()); if times.count > 2400 { times.removeFirst(400) } }
 }
 
 /// one meter column: green, yellow from -12 dB, red from -3 dB; v = 0...1 over -60...0 dB
@@ -55,8 +83,10 @@ struct Fader: View {
     @State private var lastTap = Date.distantPast
     let tint: Color
     let scale: FaderScale
+    /// v26: when given, the cap watches this value on its own (only the cap redraws while it moves)
+    let live: Live?
     /// explicit: the private @State would make the memberwise init file-private, and E16.swift uses this fader too
-    init(db: Binding<Float>, tint: Color, scale: FaderScale = .db) { _db = db; self.tint = tint; self.scale = scale }
+    init(db: Binding<Float>, tint: Color, scale: FaderScale = .db, live: Live? = nil) { _db = db; self.tint = tint; self.scale = scale; self.live = live }
     static func pos(_ db: Float) -> CGFloat { db >= 0 ? 0.8 + CGFloat(db) / 6 * 0.2 : max(0, 0.8 * CGFloat(1 + db / 60)) }
     static func val(_ p: CGFloat) -> Float { p >= 0.8 ? Float((p - 0.8) / 0.2 * 6) : Float(p / 0.8 - 1) * 60 }
     var body: some View {
@@ -70,10 +100,11 @@ struct Fader: View {
                     HStack(spacing: 3) { Rectangle().fill(Color.white.opacity(strong ? 0.6 : 0.25)).frame(width: 9, height: 1); Spacer() }
                         .offset(y: 17 + h * (1 - sc.pos(m)))
                 }
-                RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
-                    .overlay(Rectangle().fill(tint).frame(height: 3))
-                    .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 2, y: 2)
-                    .offset(y: h * (1 - max(0, min(1, sc.pos(db)))))
+                if let live {
+                    FaderCap(live: live, h: h, tint: tint, pos: sc.pos)
+                } else {
+                    FaderCapShape(tint: tint).offset(y: h * (1 - max(0, min(1, sc.pos(db)))))
+                }
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -90,6 +121,28 @@ struct Fader: View {
     }
 }
 
+/// the cap of a fader
+struct FaderCapShape: View {
+    let tint: Color
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
+            .overlay(Rectangle().fill(tint).frame(height: 3))
+            .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 2, y: 2)
+    }
+}
+/// v26: the cap that watches its Live value: the one view that redraws on every frame of a glide
+struct FaderCap: View {
+    @ObservedObject var live: Live
+    let h: CGFloat
+    let tint: Color
+    let pos: (Float) -> CGFloat
+    var body: some View {
+        CapTrace.note()
+        let p = max(0, min(1, pos(live.v)))
+        return FaderCapShape(tint: tint).offset(y: h * (1 - p))
+    }
+}
+
 struct StripView: View {
     @ObservedObject var s: Strip
     @ObservedObject var m = Mixer.shared
@@ -100,13 +153,13 @@ struct StripView: View {
         VStack(spacing: 6) {
             Group { if let i = s.icon { Image(nsImage: i).resizable() } else { Image(systemName: "waveform").resizable().scaledToFit().padding(6) } }
                 .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
-            Text(s.db <= -59.5 ? "off" : String(format: "%+.1f", s.db)).font(.system(size: 11, weight: .medium).monospacedDigit())
+            LiveText(live: s.live) { $0 <= -59.5 ? "off" : String(format: "%+.1f", $0) }.font(.system(size: 11, weight: .medium).monospacedDigit())
                 .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
             StripOutMenu(s: s)
             RackView(s: s, tint: tint)
             HStack(spacing: 5) {
-                HStack(spacing: 2) { Meter(v: s.meterL); Meter(v: s.meterR) }.padding(.vertical, 17)
-                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint).frame(width: 40)
+                MeterPair(lv: s.levels).padding(.vertical, 17)
+                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 40)
             }.frame(maxHeight: .infinity)
             Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
@@ -235,7 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Shell.shared.detach() }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { Shell.shared.willQuit(); E16Link.shared.disconnect(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 
@@ -275,20 +328,19 @@ struct MasterStrip: View {
     var body: some View {
         let tint = m.tint(Master.id)
         let tile = m.rgb7(Master.id)
-        let level = ms.mute ? "muted" : "\(Int((ms.vol * 100).rounded())) %"
         VStack(spacing: 6) {
             Image(systemName: ms.mute ? "speaker.slash.fill" : "speaker.wave.3.fill").font(.system(size: 18)).frame(width: 30, height: 30)
                 .foregroundStyle(ms.mute ? K.dim : tint)
-            Text(ms.settable ? level : "fixed").font(.system(size: 11, weight: .medium).monospacedDigit())
+            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : "\(Int((v * 100).rounded())) %") : "fixed" }.font(.system(size: 11, weight: .medium).monospacedDigit())
                 .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
             Text(ms.device.isEmpty ? "no output" : ms.device).font(.system(size: 9, weight: .medium)).lineLimit(1).foregroundStyle(K.dim)
                 .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
             Text("SYSTEM").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 70, height: 16)
                 .background(K.well.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
             HStack(spacing: 5) {
-                HStack(spacing: 2) { Meter(v: ms.meterL); Meter(v: ms.meterR) }.padding(.vertical, 17)
+                MeterPair(lv: ms.levels).padding(.vertical, 17)
                     .help("The loudest app after its fader: what this mixer hands the output, before the system volume")
-                Fader(db: Binding(get: { ms.vol }, set: { ms.set(vol: $0) }), tint: tint, scale: .linear(0, 1, home: nil)).frame(width: 40)
+                Fader(db: Binding(get: { ms.vol }, set: { ms.set(vol: $0) }), tint: tint, scale: .linear(0, 1, home: nil), live: ms.live).frame(width: 40)
                     .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35)
             }.frame(maxHeight: .infinity)
             Text(ms.settable ? " " : "No volume on this device").font(.system(size: 9, weight: .medium)).foregroundStyle(.orange)
