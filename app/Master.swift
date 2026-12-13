@@ -9,6 +9,7 @@
 import Foundation
 import CoreAudio
 import AppKit
+import QuartzCore
 
 final class Master: ObservableObject {
     static let shared = Master()
@@ -80,10 +81,14 @@ final class Master: ObservableObject {
         return s.takeRetainedValue() as String
     }
 
-    /// what the device says now (called by the listeners too)
+    /// v23: until when a volume the device reports is our own write coming back (an echo), not a change from outside
+    private var ownUntil: CFTimeInterval = 0
+    /// what the device says now (called by the listeners too). While this app is writing (a glide, a drag) the device's
+    /// answers are its echoes, in its own steps: they never move the fader back. A change from outside (keys, Control
+    /// Centre) arrives when this app is not writing and moves the fader.
     func read() {
         guard dev != kAudioObjectUnknown else { return }
-        if sel != 0 {
+        if sel != 0, CACurrentMediaTime() > ownUntil {
             var a = Master.addr(sel); var v = Float32(0); var size = UInt32(MemoryLayout<Float32>.size)
             if AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &v) == noErr {
                 let x = max(0, min(1, Float(v)))
@@ -97,13 +102,26 @@ final class Master: ObservableObject {
         } else if mute { mute = false }
     }
 
-    /// the fader, an E16 turn or POST /master: the Mac's volume. Moving it while muted un-mutes, as Control Centre does.
+    /// the fader (a drag) or POST /master: the Mac's volume at once; a running E16 glide ends. Moving it while muted
+    /// un-mutes, as Control Centre does.
     func set(vol v: Float) {
+        Mixer.shared.stopMasterGlide()
+        write(vol: v)
+        if mute && v > 0 { set(mute: false) }
+    }
+    /// one write of the Mac's volume as a float scalar (the glide calls this every frame)
+    func write(vol v: Float) {
         guard settable, dev != kAudioObjectUnknown, sel != 0 else { return }
         var x = Float32(max(0, min(1, v)))
         var a = Master.addr(sel)
-        if AudioObjectSetPropertyData(dev, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &x) == noErr { vol = Float(x) }
-        if mute && x > 0 { set(mute: false) }
+        ownUntil = CACurrentMediaTime() + 0.25
+        if AudioObjectSetPropertyData(dev, &a, 0, nil, UInt32(MemoryLayout<Float32>.size), &x) == noErr, abs(Float(x) - vol) > 0.00001 { vol = Float(x) }
+    }
+    /// what the device itself says now (for the log), echoes included
+    func deviceVolume() -> Float? {
+        guard dev != kAudioObjectUnknown, sel != 0 else { return nil }
+        var a = Master.addr(sel); var v = Float32(0); var size = UInt32(MemoryLayout<Float32>.size)
+        return AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &v) == noErr ? Float(v) : nil
     }
     func set(mute on: Bool) {
         guard canMute, dev != kAudioObjectUnknown else { return }

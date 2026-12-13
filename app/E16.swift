@@ -15,6 +15,7 @@
 // The E16 is held in Remote Mode and given back (EXIT) when the button is switched off or the app quits.
 import SwiftUI
 import AppKit
+import QuartzCore
 
 final class E16Link: ObservableObject {
     static let shared = E16Link()
@@ -40,7 +41,10 @@ final class E16Link: ObservableObject {
     var connected: Bool { port != nil }
 
     func start() {
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+        // v23: the rings follow at 25 a second (10 until v22: a turning ring moved in visible steps). Common mode: menus and
+        // popovers do not stop it.
+        let t = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(t, forMode: .common); timer = t
         if on { connect() }
     }
     func toggle() {
@@ -93,9 +97,9 @@ final class E16Link: ObservableObject {
     var shown: Look { last ?? look() }
     private func tick() {
         ticks += 1
-        if on, port == nil, ticks % 30 == 0 { connect() }                                    // plugged in later: found within 3 s
+        if on, port == nil, ticks % 75 == 0 { connect() }                                    // plugged in later: found within 3 s
         guard let port else { return }
-        if ticks % 30 == 0, E16Port.endpoint(destinations: true, port: 1) == nil {           // unplugged
+        if ticks % 75 == 0, E16Port.endpoint(destinations: true, port: 1) == nil {           // unplugged
             self.port = nil; last = nil; state = "E16 not found"; return
         }
         let l = look()
@@ -104,16 +108,23 @@ final class E16Link: ObservableObject {
         port.send(E16Message.rings(l.rings))
         last = l
     }
+    /// v23: every message from the E16 as it arrived (time, bytes), the last 400, for GET /e16/log
+    static var rawLog: [(Double, [UInt8])] = []
+    /// POST /e16/inject: the same path as a real turn or push (tests without a hand on the knob)
+    func inject(_ b: [UInt8]) { heard(b) }
     private func heard(_ b: [UInt8]) {
+        E16Link.rawLog.append((CACurrentMediaTime(), b)); if E16Link.rawLog.count > 400 { E16Link.rawLog.removeFirst(E16Link.rawLog.count - 400) }
         guard on, b.count >= 3 else { return }
         let m = Mixer.shared
         let kind = b[0] & 0xF0
         if kind == 0xB0, (1...16).contains(Int(b[1])) {                                     // a turn, relative
             let knob = Int(b[1]) - 1
             let raw = Int(b[2]), step = raw < 64 ? raw : raw - 128
-            if knob == 0 {                                                                  // v21: MASTER, the Mac's volume
-                let ms = Master.shared
-                ms.set(vol: ms.vol + Float(step) * (shift ? 0.0025 : 0.01))
+            // v21: MASTER, the Mac's volume. OXI Remote Mode sends a turn as a relative CC: clockwise 0x01...0x08, counter-
+            // clockwise 0x7F...0x78 (two's complement), so step > 0 = clockwise = louder. v23: it glides there (the same Glide
+            // as the strips) instead of jumping a step per message.
+            if knob == 0 {
+                m.glideMaster(to: m.masterTarget() + Float(step) * (shift ? 0.0025 : 0.01))
                 return
             }
             let i = knob - E16Link.firstStripKnob
@@ -141,10 +152,41 @@ final class E16Link: ObservableObject {
 // have kind of inertia in the faders." A fader asked to go somewhere (an E16 turn or push) is pulled there like a weight on
 // a spring that does not overshoot: it starts softly, runs, and settles softly. It moves in fader travel, not in dB, so it
 // looks like a hand on a fader. A drag with the mouse is direct and ends a glide.
-final class Glide { var target: CGFloat; var vel: CGFloat = 0; var w: CGFloat; init(target: CGFloat, w: CGFloat) { self.target = target; self.w = w } }
+// v23: MASTER glides too (Marko, 13.12.2026: "you can interpolate ... data so it's not stuttering. It must be smooth"). Its glide
+// keeps its own position (`pos`): the device answers in its own steps and a glide that read the device back would stall on
+// them. Each frame writes the Mac's volume as a float. The step uses the real time between frames, in small sub-steps, on a
+// timer that menus and popovers do not stop.
+final class Glide {
+    var target: CGFloat; var vel: CGFloat = 0; var w: CGFloat; var pos: CGFloat?
+    init(target: CGFloat, w: CGFloat) { self.target = target; self.w = w }
+}
 extension Mixer {
     private static var glides: [String: Glide] = [:]
     private static var glideTimer: Timer?
+    private static var glideLast: CFTimeInterval = 0
+    /// v23, for GET /e16/log: MASTER's glide frame by frame (time, target, position written)
+    static var masterTrace: [(Double, Double, Double)] = []
+    func masterTarget() -> Float { Mixer.glides[Master.id].map { Float($0.target) } ?? Master.shared.vol }
+    func stopMasterGlide() { Mixer.glides[Master.id] = nil }
+    func glideMaster(to v: Float) {
+        let ms = Master.shared
+        guard ms.settable else { return }
+        if ms.mute && v > ms.vol { ms.set(mute: false) }
+        let t = CGFloat(max(0, min(1, v)))
+        if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = CGFloat(ms.vol); Mixer.glides[Master.id] = g }
+        startGlideTimer()
+    }
+    private func startGlideTimer() {
+        guard Mixer.glideTimer == nil else { return }
+        Mixer.glideLast = CACurrentMediaTime()
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            let now = CACurrentMediaTime()
+            let dt = CGFloat(min(0.1, max(0, now - Mixer.glideLast))); Mixer.glideLast = now
+            self?.glideStep(dt)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        Mixer.glideTimer = t
+    }
     /// where the fader is going (its place now when it is not moving), in dB
     func glideTarget(_ s: Strip) -> Float { Mixer.glides[s.id].map { Fader.val($0.target) } ?? s.db }
     func stopGlide(_ s: Strip) { Mixer.glides[s.id] = nil }
@@ -152,16 +194,32 @@ extension Mixer {
         let t = Fader.pos(max(-60, min(6, db)))
         let w: CGFloat = quick ? 22 : 9                 // a turn follows the hand closely; a push takes about half a second
         if let g = Mixer.glides[s.id] { g.target = t; g.w = w } else { Mixer.glides[s.id] = Glide(target: t, w: w) }
-        if Mixer.glideTimer == nil {
-            Mixer.glideTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.glideStep(1.0 / 60) }
+        startGlideTimer()
+    }
+    /// one critically damped spring step over dt, in sub-steps of at most 1/240 s (stable at any frame time)
+    private static func spring(_ g: Glide, _ x0: CGFloat, _ dt: CGFloat) -> CGFloat {
+        var x = x0, left = dt
+        while left > 0 {
+            let h = min(left, 1.0 / 240)
+            g.vel += ((g.target - x) * g.w * g.w - 2 * g.w * g.vel) * h
+            x += g.vel * h
+            left -= h
         }
+        return x
     }
     private func glideStep(_ dt: CGFloat) {
         for (id, g) in Mixer.glides {
+            if id == Master.id {
+                var x = Mixer.spring(g, g.pos ?? CGFloat(Master.shared.vol), dt)
+                if abs(g.target - x) < 0.0005 && abs(g.vel) < 0.005 { x = g.target; Mixer.glides[id] = nil }
+                x = max(0, min(1, x)); g.pos = x
+                Master.shared.write(vol: Float(x))
+                Mixer.masterTrace.append((CACurrentMediaTime(), Double(g.target), Double(x)))
+                if Mixer.masterTrace.count > 600 { Mixer.masterTrace.removeFirst(Mixer.masterTrace.count - 600) }
+                continue
+            }
             guard let s = strips.first(where: { $0.id == id }) else { Mixer.glides[id] = nil; continue }
-            var x = Fader.pos(s.db)
-            g.vel += ((g.target - x) * g.w * g.w - 2 * g.w * g.vel) * dt        // critically damped: no overshoot
-            x += g.vel * dt
+            var x = Mixer.spring(g, Fader.pos(s.db), dt)                     // critically damped: no overshoot
             if abs(g.target - x) < 0.0015 && abs(g.vel) < 0.01 { x = g.target; Mixer.glides[id] = nil }
             set(s, db: Fader.val(max(0, min(1, x))))
         }

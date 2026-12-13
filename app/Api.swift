@@ -143,6 +143,20 @@ final class Api {
             if let b = r.body["brightness"] as? NSNumber { e.setBrightness(b.doubleValue) }
             if let on = r.body["on"] as? Bool, on != e.on { e.toggle() }
             return json(e16Summary())
+        case ("GET", "/e16/log"):
+            // v23: what came from the E16 (bytes, decoded turn) and MASTER's glide frame by frame (target vs written)
+            let midi: [[String: Any]] = E16Link.rawLog.suffix(Int(r.query["n"] ?? "200") ?? 200).map { e in
+                var o: [String: Any] = ["t": e.0.rounded(toPlaces: 4), "hex": e.1.map { String(format: "%02X", $0) }.joined(separator: " ")]
+                if e.1.count >= 3, e.1[0] & 0xF0 == 0xB0 { let raw = Int(e.1[2]); o["knob"] = Int(e.1[1]); o["step"] = raw < 64 ? raw : raw - 128 }
+                return o
+            }
+            let trace: [[Double]] = Mixer.masterTrace.suffix(Int(r.query["n"] ?? "600") ?? 600).map { [$0.0.rounded(toPlaces: 4), $0.1.rounded(toPlaces: 4), $0.2.rounded(toPlaces: 4)] }
+            return json(["midi": midi, "master_trace_t_target_written": trace, "device_volume": Master.shared.deviceVolume().map { Double($0) } ?? -1])
+        case ("POST", "/e16/inject"):
+            // v23: bytes as if the E16 sent them, e.g. {"bytes": [176, 1, 1]} = knob 1 one click clockwise
+            guard let b = r.body["bytes"] as? [NSNumber], b.count >= 3 else { return fail("bytes: [status, data1, data2]") }
+            E16Link.shared.inject(b.map { UInt8(truncatingIfNeeded: $0.intValue) })
+            return json(["ok": true, "target": Double(m.masterTarget()), "volume": Double(Master.shared.vol)])
         case ("POST", "/colour"):
             guard let q = r.body["app"] as? String else { return fail("app missing") }
             var id = Master.id
@@ -197,3 +211,5 @@ final class Api {
         }
     }
 }
+
+extension Double { func rounded(toPlaces n: Int) -> Double { let p = pow(10, Double(n)); return (self * p).rounded() / p } }
