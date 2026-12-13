@@ -93,7 +93,7 @@ final class Api {
                 "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass] as [String: Any] },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
-                "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
+                "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_skip": s.dsp.inSkip, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
                 "rack": ["ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
     }
     private func e16Summary() -> [String: Any] {

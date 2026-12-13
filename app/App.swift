@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 28
+let VERSION = 29
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {

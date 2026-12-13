@@ -20,6 +20,10 @@ final class DSP {
     // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
     var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
     var rawPeak: Float = 0
+    /// v29: the input buffers that belong to the OUTPUT device, before the tap's own. An aggregate built on a device that also
+    /// has inputs (BlackHole 2ch, Mantra VirtualCam, ZoomAudioDevice) hands the IOProc that device's input first and the tap
+    /// after it; up to v28 render read buffer 0 = BlackHole's own input (silence, or our own sound again), never the app.
+    var inSkip = 0
 }
 
 final class Strip: ObservableObject, Identifiable {
@@ -305,6 +309,7 @@ final class Mixer: ObservableObject {
         if AudioObjectGetPropertyData(a, &ra, 0, nil, &rsz, &rate) != noErr || rate <= 0 { rate = 48000 }
         if s.rate != rate { s.rate = rate; if !s.fx.isEmpty { prepare(s) } }
         let d = s.dsp
+        d.inSkip = Self.inputBuffers(Self.device(uid: uid))      // v29: the tap's buffers come after the device's own inputs
         d.step = 1 / Float(rate * 0.05); d.target = effective(s); d.cur = d.target
         var p: AudioDeviceIOProcID?
         st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in
@@ -317,6 +322,23 @@ final class Mixer: ObservableObject {
         s.builtFor = s.objects; s.builtOut = uid
         if !s.error.isEmpty { s.error = "" }
         if !permission.isEmpty { permission = "" }
+    }
+    /// v29: a device's id from its UID
+    static func device(uid: String) -> AudioObjectID {
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var u: CFString = uid as CFString, d = AudioObjectID(kAudioObjectUnknown), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let st = withUnsafePointer(to: &u) { AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, UInt32(MemoryLayout<CFString>.size), $0, &size, &d) }
+        return st == noErr ? d : AudioObjectID(kAudioObjectUnknown)
+    }
+    /// v29: how many input buffers a device hands an IOProc (its input streams); 0 for a device with no input
+    static func inputBuffers(_ d: AudioObjectID) -> Int {
+        guard d != kAudioObjectUnknown else { return 0 }
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(d, &a, 0, nil, &size) == noErr, size >= UInt32(MemoryLayout<AudioBufferList>.size) else { return 0 }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16); defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(d, &a, 0, nil, &size, raw) == noErr else { return 0 }
+        return Int(raw.assumingMemoryBound(to: AudioBufferList.self).pointee.mNumberBuffers)
     }
     private func fail(_ s: Strip, _ why: String) {
         teardown(s); s.builtFor = s.objects; s.builtOut = outFor(s, Self.defaultOutputUID())       // not tried again until something changes
@@ -337,7 +359,8 @@ final class Mixer: ObservableObject {
     static func render(_ g: DSP, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
         let outs = UnsafeMutableAudioBufferListPointer(outData)
-        g.calls &+= 1; g.inBufs = ins.count; g.inBytes = ins.count > 0 ? Int(ins[0].mDataByteSize) : 0; g.outBufs = outs.count; g.outBytes = outs.count > 0 ? Int(outs[0].mDataByteSize) : 0
+        let skip = g.inSkip            // v29: the tap's buffers start after the output device's own inputs
+        g.calls &+= 1; g.inBufs = ins.count; g.inBytes = ins.count > skip ? Int(ins[skip].mDataByteSize) : 0; g.outBufs = outs.count; g.outBytes = outs.count > 0 ? Int(outs[0].mDataByteSize) : 0
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
         guard frames > 0 else { return }
@@ -345,7 +368,7 @@ final class Mixer: ObservableObject {
         var g1 = g0
         if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
         g.cur = g1
-        var ib = 0, ic = 0, ch = 0
+        var ib = skip, ic = 0, ch = 0
         var pl = g.peakL, pr = g.peakR
         for b in outs {
             guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
@@ -377,13 +400,14 @@ final class Mixer: ObservableObject {
     static func renderFX(_ g: DSP, _ c: FXChain, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
         let outs = UnsafeMutableAudioBufferListPointer(outData)
-        g.calls &+= 1; g.inBufs = ins.count; g.inBytes = ins.count > 0 ? Int(ins[0].mDataByteSize) : 0; g.outBufs = outs.count; g.outBytes = outs.count > 0 ? Int(outs[0].mDataByteSize) : 0
+        let skip = g.inSkip
+        g.calls &+= 1; g.inBufs = ins.count; g.inBytes = ins.count > skip ? Int(ins[skip].mDataByteSize) : 0; g.outBufs = outs.count; g.outBytes = outs.count > 0 ? Int(outs[0].mDataByteSize) : 0
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
         guard frames > 0, frames <= FXChain.cap else { render(g, inData, outData); return }
         var ch = 0
         var pl = g.peakL, pr = g.peakR
-        for b in ins {
+        for (bi, b) in ins.enumerated() where bi >= skip {
             guard let src = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let st = max(1, Int(b.mNumberChannels)), sf = min(frames, Int(b.mDataByteSize) / (4 * st))
             for k in 0..<st where ch < 2 {
