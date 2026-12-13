@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- AAM icon v26 (13.12.2026): black rounded square, orange OUTLINE circle and speaker, zero fill. Rendered by make_icon.py -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#000"/>
+  <g fill="none" stroke="#FA7D12" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="512" cy="512" r="280"/>
+    <path d="M374 462 H440 L534 386 V638 L440 562 H374 Z"/>
+    <path d="M605.6 461.9 A78 78 0 0 1 605.6 562.1"/>
+    <path d="M660.9 415.6 A150 150 0 0 1 660.9 608.4"/>
+  </g>
+</svg>

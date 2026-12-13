@@ -8,10 +8,14 @@ APP="build/$NAME.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 -parse-as-library -o "$APP/Contents/MacOS/AppAudioMixer" app/*.swift
 I=build/AppIcon.iconset; rm -rf $I; mkdir -p $I
+if [ -d icon/AppIcon.iconset ]; then
+  cp icon/AppIcon.iconset/*.png $I/          # v26: the outline icon, every size drawn by icon/make_icon.py
+else
 for s in 16 32 128 256 512; do
   sips -z $s $s icon/six_1024.png --out $I/icon_${s}x${s}.png >/dev/null
   sips -z $((s*2)) $((s*2)) icon/six_1024.png --out $I/icon_${s}x${s}@2x.png >/dev/null
 done
+fi
 iconutil -c icns $I -o "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
