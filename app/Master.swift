@@ -22,6 +22,8 @@ final class Master: ObservableObject {
     @Published var settable = false                // the device has a volume this app can set
     @Published var canMute = false
     @Published var device = ""                     // the default output's name
+    /// v26: shown under MASTER's fader while another app changes the volume during a move (Mixer.volumeConflict)
+    @Published var warning = ""
     @Published var colour: [Int]? = UserDefaults.standard.array(forKey: "colour." + Master.id) as? [Int]
     /// v26: the meter in its own small object (25 a second), so the column does not redraw with it
     let levels = Levels()
@@ -104,7 +106,8 @@ final class Master: ObservableObject {
     }
 
     /// v26: the device's volume moved (on volQ). Its own echo is recognised by VALUE: the device answers what this app wrote,
-    /// in its own steps (the ADAM D3V: 1/256), so a value within 0.006 of anything written in the last two seconds is ours.
+    /// in its own steps, so a value within 0.02 of anything written in the last two seconds is ours (the ADAM D3V answers
+    /// 0.4 with 0.3906 and 0.5 with 0.4944: its steps are in dB, not even; a volume key moves 0.0625).
     /// Anything else is another app (the volume keys, Control Centre, MIDI to Key Stroke). While this app is moving the
     /// volume (a glide, a drag: a write in the last 0.6 s) the fader does not jump to it: the window says "another app is
     /// changing the volume" (Mixer.conflict). When this app is still, the fader follows, as it always did.
@@ -114,7 +117,7 @@ final class Master: ObservableObject {
         guard AudioObjectGetPropertyData(qDev, &a, 0, nil, &size, &v) == noErr else { return }
         let x = max(0, min(1, Float(v))), now = CACurrentMediaTime()
         recent.removeAll { now - $0.0 > 2 }
-        if recent.contains(where: { abs($0.1 - x) <= 0.006 }) { echoes += 1; return }
+        if recent.contains(where: { abs($0.1 - x) <= 0.02 }) { echoes += 1; return }
         outside += 1
         if now - lastWrite < 0.6 {
             DispatchQueue.main.async { Mixer.shared.volumeConflict(x) }

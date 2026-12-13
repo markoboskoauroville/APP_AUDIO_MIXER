@@ -69,6 +69,9 @@ final class Mixer: ObservableObject {
     /// another per-app mixer is running (SoundSource taps and replays every app through arkaudiod): two mixers double the sound,
     /// so while it runs this app holds NO taps and says so. (Found 12.12.2026: djay Pro was tapped by both.)
     @Published var conflict = ""
+    /// v26: the part of `conflict` about another per-app mixer, the banner over the strips (the volume part is shown under
+    /// MASTER's fader, so the strips never move down while a fader glides)
+    @Published var rivalConflict = ""
     static let rivals = ["com.rogueamoeba.soundsource": "SoundSource", "com.rogueamoeba.audiohijack": "Audio Hijack",
                          "com.rogueamoeba.Loopback": "Loopback", "com.bitgapp.eqmac": "eqMac", "com.bgmfirefox.BackgroundMusic": "Background Music"]
     /// Marko, 12.12.2026: "add the button which says close all other audio processing, and then it will be only app which
@@ -137,12 +140,14 @@ final class Mixer: ObservableObject {
     }
     private static var rivalText = ""
     func updateConflict(rival: String?) {
-        if let r = rival { Mixer.rivalText = r }
+        if let r = rival { Mixer.rivalText = r; if r != rivalConflict { rivalConflict = r } }
         var parts: [String] = []
         if !Mixer.rivalText.isEmpty { parts.append(Mixer.rivalText) }
         if CACurrentMediaTime() < Mixer.volumeConflictUntil {
             parts.append("Another app is changing the volume (it set \(Int((Mixer.lastOutsideVolume * 100).rounded())) % while MASTER was moving). MASTER keeps its own value. Volume keys, Control Centre or MIDI to Key Stroke?")
         }
+        let w = CACurrentMediaTime() < Mixer.volumeConflictUntil ? "another app is changing the volume" : ""
+        if Master.shared.warning != w { Master.shared.warning = w }
         let c = parts.joined(separator: "  ")
         if c != conflict { conflict = c }
     }

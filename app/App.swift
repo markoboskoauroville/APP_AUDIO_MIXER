@@ -255,7 +255,7 @@ struct Root: View {
                     HStack(spacing: 12) { actions; Spacer(minLength: 0) }
                 }
             }.padding(.horizontal, 12).padding(.vertical, 7)
-            if !m.conflict.isEmpty { Text(m.conflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
+            if !m.rivalConflict.isEmpty { Text(m.rivalConflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
             // v21: MASTER first on the left, then a wider gap and a hairline, then the apps (they scroll, MASTER stays)
             HStack(spacing: 0) {
@@ -343,8 +343,10 @@ struct MasterStrip: View {
                 Fader(db: Binding(get: { ms.vol }, set: { ms.set(vol: $0) }), tint: tint, scale: .linear(0, 1, home: nil), live: ms.live).frame(width: 40)
                     .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35)
             }.frame(maxHeight: .infinity)
-            Text(ms.settable ? " " : "No volume on this device").font(.system(size: 9, weight: .medium)).foregroundStyle(.orange)
-                .lineLimit(2).multilineTextAlignment(.center).frame(width: 78, height: ms.settable ? 12 : 24).minimumScaleFactor(0.7)
+            // v26: the same fixed place also says when another app changes the volume while MASTER moves (no layout shift)
+            Text(!ms.settable ? "No volume on this device" : (ms.warning.isEmpty ? " " : ms.warning)).font(.system(size: 9, weight: .medium)).foregroundStyle(.orange)
+                .lineLimit(2).multilineTextAlignment(.center).frame(width: 78, height: 24).minimumScaleFactor(0.7)
+                .help(ms.warning.isEmpty ? "" : "Another app moved the Mac's volume while MASTER was moving; MASTER kept its own value. The volume keys, Control Centre, or MIDI to Key Stroke listening to the E16's knob 1.")
             Button { ms.set(mute: !ms.mute) } label: {
                 Text("MASTER").font(.system(size: 11, weight: .bold)).tracking(1)
                     .frame(width: 74, height: 34)
