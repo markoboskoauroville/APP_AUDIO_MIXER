@@ -19,19 +19,39 @@ import QuartzCore
 
 final class E16Link: ObservableObject {
     static let shared = E16Link()
-    @Published var on = UserDefaults.standard.bool(forKey: "e16")
+    /// v27 (Marko, 13.12.2026: "disabling OX E16 is not needed. It's always enabled"): always on; AAM takes the E16 whenever
+    /// it is plugged in. A saved "off" from v11-v26 is migrated to on (E16Link.init).
+    @Published private(set) var on = true
     @Published var state = ""                     // "" | "connected" | "E16 not found"
     /// v21 (Marko, 13.12.2026: "the master brightness for the whole controller for LEDs. In the nighttime, they don't kill my
-    /// eyes"): 5 ... 100 %, every colour sent to the E16 is multiplied by it. Kept.
-    @Published var brightness: Double = UserDefaults.standard.object(forKey: "e16Brightness") as? Double ?? 1
-    /// v25 (Marko, 13.12.2026: "there is no zero. I want to come so far so the LEDs are dark in dark"): 0 = every LED off
-    static let minBrightness = 0.0
+    /// eyes"): every colour sent to the E16 is multiplied by it. Kept. v27: 1 ... 100 %; darkness only by the mute below
+    /// (Marko: "Light control needs to actually control lights ... only visibility. Under this visibility slider, there will be
+    /// only a slider like a mute, and when I click this mute on the label of this slider, it is actually dark. It's no light.")
+    @Published var brightness: Double = max(E16Link.minBrightness, UserDefaults.standard.object(forKey: "e16Brightness") as? Double ?? 1)
+    static let minBrightness = 0.01
+    /// v27: the LEDS mute: every ring black and empty; a click again brings back the brightness. Kept.
+    @Published var ledsMuted: Bool = UserDefaults.standard.bool(forKey: "e16LedsMuted")
+    func setLedsMuted(_ m: Bool) {
+        if m != ledsMuted { ledsMuted = m }
+        UserDefaults.standard.set(m, forKey: "e16LedsMuted")
+    }
+    /// the brightness the rings get now (0 while muted)
+    var ledLevel: Double { ledsMuted ? 0 : brightness }
+    /// v27, once: the E16 switch is gone (saved "off" -> on); a v25 brightness of 0 becomes the mute (with 30 % behind it)
+    static func migrate() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "e16Migrated27") else { return }
+        d.set(true, forKey: "e16")
+        if let b = d.object(forKey: "e16Brightness") as? Double, b < 0.01 { d.set(0.3, forKey: "e16Brightness"); d.set(true, forKey: "e16LedsMuted") }
+        d.set(true, forKey: "e16Migrated27")
+    }
     /// v25 (Marko: "If brightness of the screen can be controlled, matrix display screen, then I need two faders"): the E16's
     /// screen. Its brightness cannot be set from the computer (OXI's Remote Mode has ENTER, EXIT, LED, LED RING and the OLED
     /// FRAMEBUFFER, LABELS, SCANLINE, RECTANGLE, CLEAR only; no brightness or contrast; the OXI App and the firmware notes have
     /// none either). What can be done: CLEAR = every pixel dark. So SCREEN is 0 (dark) or 100 % (on, at the E16's own
     /// brightness). Kept; sent again on every connect.
     @Published var screen: Double = UserDefaults.standard.object(forKey: "e16Screen") as? Double ?? 1
+    func setScreen(on: Bool) { setScreen(on ? 1 : 0) }
     func setScreen(_ v: Double) {
         let s = v >= 0.5 ? 1.0 : 0.0
         if s != screen { screen = s }
@@ -47,10 +67,14 @@ final class E16Link: ObservableObject {
         sendQ.async { p.send(bytes) }
         E16Link.sentLog.append((CACurrentMediaTime(), what, bytes.count)); if E16Link.sentLog.count > 60 { E16Link.sentLog.removeFirst(E16Link.sentLog.count - 60) }
     }
+    /// the LEDS slider and POST /e16 brightness: 1 ... 100 %. Moving it while muted lights the LEDs again (as a channel fader
+    /// does not, but here the slider IS the light). POST /e16 {brightness: 0} still means dark: it mutes (v25 clients).
     func setBrightness(_ v: Double) {
+        if v <= 0.001 { setLedsMuted(true); return }
         let b = max(E16Link.minBrightness, min(1, v))
         if b != brightness { brightness = b }
         UserDefaults.standard.set(b, forKey: "e16Brightness")
+        if ledsMuted { setLedsMuted(false) }
     }
     static let firstStripKnob = 4                 // 0-based: knob 5 is the first app
     static let stripKnobs = 16 - firstStripKnob   // twelve apps on the E16
@@ -68,10 +92,6 @@ final class E16Link: ObservableObject {
         let t = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common); timer = t
         if on { connect() }
-    }
-    func toggle() {
-        on.toggle(); UserDefaults.standard.set(on, forKey: "e16")
-        if on { connect() } else { disconnect() }
     }
     func connect() {
         guard on, port == nil, !connecting else { return }
@@ -98,7 +118,7 @@ final class E16Link: ObservableObject {
     func look() -> Look {
         let m = Mixer.shared, ms = Master.shared
         let strips = Array(m.strips.prefix(E16Link.stripKnobs))
-        let k = max(E16Link.minBrightness, min(1, brightness))
+        let k = max(0, min(1, ledLevel))
         // at 0 the ring is black AND empty: nothing on the E16 may keep a glow
         func ring(_ c: [Int], _ amount: Double) -> Ring {
             if k <= 0.001 { return Ring(r: 0, g: 0, b: 0, amount: 0) }
@@ -302,36 +322,46 @@ extension Mixer {
 // e16 ... It shows the lightness very sexy with this woo meter, but this time woo meter is making segments, like old W meters
 // with multiple square LEDs in that style, to see how much brightness is there. Make it sexy and beautiful, please."
 
-/// the popup: the app's own fader beside a column pair of square LEDs, lit to the brightness, green to amber to red
+/// the popup (v27): LEDS = the lights' brightness (1-100 %) with its MUTE on the label (dark = no light at all, a click again
+/// brings the brightness back); SCREEN = an on/off switch (the E16 takes no screen brightness: on = shown, off = blank).
+/// Marko, 13.12.2026: "For the display there, it doesn't make any sense to have a slider because it's only on or off. There is
+/// no brightness, so just make an on-off switch."
 struct E16Brightness: View {
     @ObservedObject var e = E16Link.shared
     var body: some View {
-        VStack(spacing: 10) {
+        let pct = Int((e.brightness * 100).rounded())
+        VStack(spacing: 12) {
             HStack(spacing: 6) {
-                Image(systemName: e.brightness < 0.35 ? "moon.fill" : "sun.max.fill").font(.system(size: 11)).foregroundStyle(.orange)
+                Image(systemName: e.ledsMuted ? "lightbulb.slash" : (e.brightness < 0.35 ? "moon.fill" : "sun.max.fill")).font(.system(size: 11)).foregroundStyle(e.ledsMuted ? K.dim : .orange)
                 Text("E16").font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 6)
+                Text(e.connected ? "connected" : "not found").font(.system(size: 9, weight: .medium)).foregroundStyle(e.connected ? .green : .orange)
             }
-            // v25: two faders, LEDS and SCREEN, each with its own LED meter
-            HStack(alignment: .top, spacing: 18) {
-                column("LEDS", e.brightness, enabled: true) { e.setBrightness(Double($0)) }
-                column("SCREEN", e.screen, enabled: true) { e.setScreen(Double($0)) }
+            VStack(spacing: 6) {
+                Text(e.ledsMuted ? "dark" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(e.ledsMuted ? K.dim : .orange)
+                HStack(alignment: .top, spacing: 10) {
+                    Fader(db: Binding(get: { Float(e.brightness) }, set: { e.setBrightness(Double($0)) }), tint: .orange, scale: .linear(Float(E16Link.minBrightness), 1, home: 1)).frame(width: 40)
+                        .opacity(e.ledsMuted ? 0.45 : 1)
+                    SegmentMeter(v: e.ledLevel).padding(.vertical, 12)
+                }.frame(height: 200)
+                // the LEDS label is the mute, as a channel's name tile is its on/off
+                Button { e.setLedsMuted(!e.ledsMuted) } label: {
+                    Text(e.ledsMuted ? "LEDS OFF" : "LEDS").font(.system(size: 11, weight: .bold)).tracking(1)
+                        .frame(width: 84, height: 28)
+                        .background(e.ledsMuted ? Color(white: 0.28) : Color.orange.opacity(0.9), in: RoundedRectangle(cornerRadius: 4))
+                        .foregroundStyle(e.ledsMuted ? Color(white: 0.55) : .black)
+                }.buttonStyle(.plain).pressHover()
+                    .help(e.ledsMuted ? "The E16's lights are off (every ring dark). Click: back to \(pct) %." : "Click: every light on the E16 off. The slider sets how bright they are.")
             }
-            Text("LEDS: every ring, 0 = all dark. SCREEN: the E16 does not accept screen brightness from the computer, so it is on or dark (0). Both kept.")
-                .font(.system(size: 9)).foregroundStyle(K.dim).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            Divider().overlay(K.line)
+            Toggle(isOn: Binding(get: { e.screen >= 0.5 }, set: { e.setScreen(on: $0) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("SCREEN").font(.system(size: 11, weight: .bold)).tracking(1)
+                    Text(e.screen >= 0.5 ? "on: the labels are shown" : "off: the screen is blank").font(.system(size: 9)).foregroundStyle(K.dim)
+                }
+            }.toggleStyle(.switch).tint(.orange).controlSize(.small)
         }
-        .padding(14).frame(width: 214).background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
-    }
-    private func column(_ name: String, _ v: Double, enabled: Bool, set: @escaping (Float) -> Void) -> some View {
-        let pct = Int((v * 100).rounded())
-        return VStack(spacing: 6) {
-            Text(pct == 0 ? "off" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(pct == 0 ? K.dim : .orange)
-            HStack(alignment: .top, spacing: 10) {
-                Fader(db: Binding(get: { Float(v) }, set: set), tint: .orange, scale: .linear(0, 1, home: 1)).frame(width: 40)
-                SegmentMeter(v: v).padding(.vertical, 12)
-            }.frame(height: 220)
-            Text(name).font(.system(size: 10, weight: .bold)).tracking(1).foregroundStyle(K.dim)
-        }.opacity(enabled ? 1 : 0.4).allowsHitTesting(enabled)
+        .padding(14).frame(width: 200).background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
     }
 }
 

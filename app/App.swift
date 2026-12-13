@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 26
+let VERSION = 27
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -278,7 +278,7 @@ struct Root: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
-        Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
+        E16Link.migrate(); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
         // v17 detachable into its own window (Detach.swift)
         Shell.shared.start()
@@ -303,20 +303,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// "E16": green = the OXI E16 controls this mixer and shows its colours; amber = switched on, the E16 is not there; grey = off.
-/// v21: a right click opens the brightness of all its LEDs (E16Brightness, in E16.swift); a click stays the switch.
+/// "E16": green = the OXI E16 is connected and controls this mixer; amber = not found (it connects when plugged in).
+/// v27 (Marko, 13.12.2026: "disabling OX E16 is not needed. It's always enabled, and now left-click is opening up light
+/// control"): no on/off any more; a left click (and a right click, as before) opens the light control (E16Brightness).
 struct E16Button: View {
     @ObservedObject var e = E16Link.shared
     @State private var bright = false
     var body: some View {
-        Button { e.toggle() } label: {
-            Text("E16").font(.system(size: 11, weight: .bold)).frame(width: 38, height: 20)
-                .background(e.on ? (e.connected ? Color.green : Color.orange) : K.well, in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(e.on ? .black : K.dim)
+        Button { bright.toggle() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: e.ledsMuted ? "lightbulb.slash" : "lightbulb.fill").font(.system(size: 9))
+                Text("E16").font(.system(size: 11, weight: .bold))
+            }.frame(width: 50, height: 20)
+                .background(e.connected ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(.black)
         }.buttonStyle(.plain)
         .overlay(RightClick { bright = true })
         .popover(isPresented: $bright, arrowEdge: .bottom) { E16Brightness() }
-        .help(e.on ? (e.connected ? "The OXI E16 controls this mixer: knob 1 = MASTER, knobs 5-16 = the apps. Click to give the E16 back. Right-click: LED brightness." : "E16 is on, but the OXI E16 was not found. It connects when it is plugged in. Right-click: LED brightness.") : "Use the OXI E16 as this mixer's controller. Right-click: LED brightness.")
+        .help(e.connected ? "The OXI E16 controls this mixer: knob 1 = MASTER, knobs 5-16 = the apps. Click: its lights and screen." : "The OXI E16 is not found. It connects by itself when it is plugged in. Click: its lights and screen.")
     }
 }
 

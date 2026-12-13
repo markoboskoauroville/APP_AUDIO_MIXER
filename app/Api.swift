@@ -99,7 +99,7 @@ final class Api {
     private func e16Summary() -> [String: Any] {
         let e = E16Link.shared
         let t1 = E16Link.sentLog.last?.0 ?? 0
-        return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness, "screen": e.screen,
+        return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness, "leds_muted": e.ledsMuted, "led_level": e.ledLevel, "screen": e.screen,
                 "sent": E16Link.sentLog.suffix(8).map { ["ago_s": ($0.0 - t1).rounded(toPlaces: 3), "what": $0.1, "bytes": $0.2] as [String: Any] }]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
@@ -117,7 +117,7 @@ final class Api {
                          "GET /status": "version, duck state, permission text, window {detached, top}, master, e16",
                          "POST /master": "{volume?: 0...1, mute?: bool}  MASTER: the Mac's own output volume (nothing captured)",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
-                         "POST /e16": "{brightness?: 0...1 (0 = every LED dark), screen?: 0 | 1 (0 = screen cleared), on?: bool}",
+                         "POST /e16": "{brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
                          "POST /window": "{detached?: bool, top?: bool}  the mixer in its own window or in the menu bar; TOP keeps the window above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
@@ -145,7 +145,7 @@ final class Api {
             let e = E16Link.shared
             if let b = r.body["brightness"] as? NSNumber { e.setBrightness(b.doubleValue) }
             if let sc = r.body["screen"] as? NSNumber { e.setScreen(sc.doubleValue) }
-            if let on = r.body["on"] as? Bool, on != e.on { e.toggle() }
+            if let m = r.body["leds_muted"] as? Bool { e.setLedsMuted(m) }
             return json(e16Summary())
         case ("GET", "/e16/log"):
             // v23: what came from the E16 (bytes, decoded turn) and MASTER's glide frame by frame (target vs written)
