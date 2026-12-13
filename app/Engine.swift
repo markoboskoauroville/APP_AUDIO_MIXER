@@ -144,7 +144,7 @@ final class Mixer: ObservableObject {
             parts.append("Another app is changing the volume (it set \(Int((Mixer.lastOutsideVolume * 100).rounded())) % while MASTER was moving). MASTER keeps its own value. Volume keys, Control Centre or MIDI to Key Stroke?")
         }
         let c = parts.joined(separator: "  ")
-        updateConflict(rival: c)
+        if c != conflict { conflict = c }
     }
     func duck(db: Float?, exceptPids: [pid_t], exceptNames: [String], seconds: Double) {
         duckDb = min(0, db ?? duckDepth); duckExceptPids = Set(exceptPids); duckExceptNames = exceptNames
