@@ -52,22 +52,21 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     /// 13.12.2026: "orange speaker in the circle ... everything is outlined, there is no fill. Zero Fill"): the app icon's mark,
     /// an outline circle and an outline speaker with two waves, strokes only (the geometry of icon/make_icon.py).
     static func menuIcon() -> NSImage? {
+        // v27 (Marko, 13.12.2026: "Remove this circle around it. A speaker is enough."): the speaker and its two waves only
         let side: CGFloat = 18
         let img = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
-            // icon/make_icon.py works on a 1024 canvas; the circle's box (with its stroke) becomes the 18 pt image
-            let lw: CGFloat = 1.4, box: CGFloat = 640, o: CGFloat = 512 - box / 2
-            let k = (side - lw) / box
-            func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: lw / 2 + (x - o) * k, y: lw / 2 + (y - o) * k) }
+            // the v26 geometry (1024 canvas): speaker x 360...520, waves to x 696, y 386...638; fitted into 18 pt
+            let lw: CGFloat = 1.4, x0: CGFloat = 352, w0: CGFloat = 352, y0: CGFloat = 512
+            let k = (side - lw) / w0
+            func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: lw / 2 + (x - x0) * k, y: side / 2 + (y - y0) * k) }
             orange.setStroke()
-            let c = NSBezierPath(ovalIn: NSRect(x: lw / 2 + (232 - o) * k, y: lw / 2 + (232 - o) * k, width: 560 * k, height: 560 * k))
-            c.lineWidth = lw; c.stroke()
             let sp = NSBezierPath()
-            let pts: [(CGFloat, CGFloat)] = [(374, 462), (440, 462), (534, 386), (534, 638), (440, 562), (374, 562)]
+            let pts: [(CGFloat, CGFloat)] = [(360, 462), (426, 462), (520, 386), (520, 638), (426, 562), (360, 562)]
             sp.move(to: p(pts[0].0, pts[0].1)); for q in pts.dropFirst() { sp.line(to: p(q.0, q.1)) }; sp.close()
             sp.lineWidth = lw; sp.lineJoinStyle = .round; sp.stroke()
             for (r, half) in [(CGFloat(78), CGFloat(40)), (CGFloat(150), CGFloat(40))] {
                 let w = NSBezierPath()
-                w.appendArc(withCenter: p(546, 512), radius: r * k, startAngle: -half, endAngle: half)
+                w.appendArc(withCenter: p(532, 512), radius: r * k, startAngle: -half, endAngle: half)
                 w.lineWidth = lw; w.lineCapStyle = .round; w.stroke()
             }
             return true

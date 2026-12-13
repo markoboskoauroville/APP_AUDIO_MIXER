@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AAM icon v26 (Marko, 13.12.2026: "Speaker is orange, there is a circle and the background is black ... everything is
-outlined, there is no fill. Zero Fill"). Black macOS rounded square; an orange OUTLINE circle; inside, an orange OUTLINE
-speaker (body + cone as one closed outline) and two outline sound waves. Strokes only. The same geometry as icon/aam.svg and
+outlined, there is no fill. Zero Fill"). v27 (Marko: "Remove this circle around it. A speaker is enough."): black macOS
+rounded square, an orange OUTLINE speaker (body + cone as one closed outline) and two outline sound waves, larger. Strokes only. The same geometry as icon/aam.svg and
 as the menu-bar icon (app/Detach.swift menuIcon). Renders icon/AppIcon.iconset (16 ... 1024) with PIL, no compiling.
 Small sizes keep strokes at least ~1.3 px, drop the outer wave at 32 px and both at 16 px so the mark stays readable.
 usage: python3 icon/make_icon.py"""
@@ -13,11 +13,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # geometry on a 1024 canvas
 BG_INSET, BG_RADIUS = 100, 185          # macOS icon grid: 824 square, continuous-ish corner
-CX, CY, R, STROKE = 512, 512, 300, 40
-DX = 14                                 # optical centring: the speaker's mass sits left (cone + body), move it right a little
-SPEAKER = [(360, 462), (426, 462), (520, 386), (520, 638), (426, 562), (360, 562)]
-WAVES = [(78, 40), (150, 40)]           # radius from the cone mouth, half angle in degrees
-MOUTH = (532, 512)
+STROKE = 40
+# v27: the v26 speaker scaled up 1.6x around (512, 512) and moved so its visual mass (body + cone weigh more than the thin
+# waves) sits a little left of the middle of the whole mark, which puts it at the optical centre of the square
+SC, OX = 1.6, -14
+def T(x, y): return (512 + (x - 512) * SC + OX, 512 + (y - 512) * SC)
+SPEAKER = [T(x, y) for x, y in [(360, 462), (426, 462), (520, 386), (520, 638), (426, 562), (360, 562)]]
+WAVES = [(78 * SC, 40), (150 * SC, 40)]  # radius from the cone mouth, half angle in degrees
+MOUTH = T(532, 512)
 
 
 def render(px: int) -> Image.Image:
@@ -30,10 +33,10 @@ def render(px: int) -> Image.Image:
     # stroke: 40/1024 of the icon, but never thinner than ~1.3 px of the final size
     w = max(STROKE * k, 1.3 * ss) if px <= 64 else STROKE * k
     w = int(round(w))
-    d.ellipse([(CX - R) * k, (CY - R) * k, (CX + R) * k, (CY + R) * k], outline=ORANGE, width=w)
+    waves = [] if px <= 16 else (WAVES[:1] if px <= 32 else WAVES)
+    DX = {0: 95, 1: 45}.get(len(waves), 0)              # fewer waves: the speaker moves right to stay centred
     pts = [((x + DX) * k, y * k) for x, y in SPEAKER]
     d.line(pts + [pts[0], pts[1]], fill=ORANGE, width=w, joint="curve")
-    waves = [] if px <= 16 else (WAVES[:1] if px <= 32 else WAVES)
     mx, my = (MOUTH[0] + DX) * k, MOUTH[1] * k
     for rad, half in waves:
         rr = rad * k
