@@ -6,17 +6,21 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 34
+let VERSION = 35
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
-    static let bg = Color.black                                       // v33: pure black (Workers (Mantra) look)
-    static let strip = Color(red: 0.105, green: 0.094, blue: 0.083)   // very dark warm grey cards
-    static let well = Color(red: 0.035, green: 0.031, blue: 0.027), line = Color(red: 1, green: 0.85, blue: 0.7).opacity(0.10), dim = Color(red: 0.96, green: 0.90, blue: 0.82).opacity(0.55)
-    static let ink = Color(red: 0.96, green: 0.92, blue: 0.86)        // warm off-white text
-    /// the strip colours as numbers: the window and the E16's rings use the same ones
-    static let rgb: [(Double, Double, Double)] = [(1.00, 0.54, 0.24), (0.96, 0.69, 0.25), (0.93, 0.40, 0.22), (0.98, 0.80, 0.40), (0.80, 0.50, 0.30), (1.00, 0.68, 0.52)]   // v33: warm palette, no blue (#FF8A3D, #F5B041 and kin)
-    static let accent = Color(red: 1.0, green: 0.54, blue: 0.24)
+    // v35 (Marko, 14.12.2026): the LiquidSonics / Illusion design language (MANTRA_MANIFEST modules/audio-design-language.md):
+    // deep navy panels with soft gradients, bright blue accents. Audio apps are exempt from the warm palette.
+    static let bg = LinearGradient(colors: [Color(red: 0.075, green: 0.105, blue: 0.170), Color(red: 0.045, green: 0.062, blue: 0.105)], startPoint: .top, endPoint: .bottom)
+    static let strip = Color(red: 0.105, green: 0.140, blue: 0.220)
+    static let stripFill = LinearGradient(colors: [Color(red: 0.125, green: 0.165, blue: 0.255), Color(red: 0.085, green: 0.115, blue: 0.188)], startPoint: .top, endPoint: .bottom)
+    static let well = Color(red: 0.030, green: 0.045, blue: 0.085), line = Color(red: 0.45, green: 0.62, blue: 1).opacity(0.16), dim = Color(red: 0.62, green: 0.72, blue: 0.88).opacity(0.65)
+    static let ink = Color(red: 0.86, green: 0.91, blue: 0.98)
+    static let ledOff = Color(red: 0.10, green: 0.14, blue: 0.23)
+    /// the strip colours as numbers: the window and the E16's rings use the same ones. v35: Illusion's blues and teals, a few muted accents
+    static let rgb: [(Double, Double, Double)] = [(0.20, 0.55, 1.00), (0.22, 0.76, 0.84), (0.42, 0.48, 0.95), (0.30, 0.78, 0.62), (0.66, 0.52, 0.88), (0.86, 0.66, 0.44)]
+    static let accent = Color(red: 0.20, green: 0.55, blue: 1.0)
     static let colours: [Color] = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
 }
 
@@ -47,18 +51,21 @@ enum CapTrace {
     static func note() { times.append(CACurrentMediaTime()); if times.count > 2400 { times.removeFirst(400) } }
 }
 
-/// one meter column: green, yellow from -12 dB, red from -3 dB; v = 0...1 over -60...0 dB
+/// one meter column as LED dots (v35): green, amber from -12 dB, red from -3 dB; v = 0...1 over -60...0 dB
 struct Meter: View {
     let v: Float
     var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .bottom) {
-                Rectangle().fill(K.well)
-                Rectangle().fill(LinearGradient(stops: [.init(color: .green, location: 0), .init(color: .green, location: 0.78), .init(color: .yellow, location: 0.82),
-                                                        .init(color: .yellow, location: 0.94), .init(color: .red, location: 0.96)], startPoint: .bottom, endPoint: .top))
-                    .mask(alignment: .bottom) { Rectangle().frame(height: g.size.height * CGFloat(v)) }
+        Canvas { ctx, size in
+            let n = 36, gap: CGFloat = 1.5
+            let h = (size.height - gap * CGFloat(n - 1)) / CGFloat(n)
+            for i in 0..<n {
+                let frac = Float(i) / Float(n)
+                let y = size.height - CGFloat(i + 1) * h - CGFloat(i) * gap
+                let lit = frac < v
+                let on: Color = frac >= 0.96 ? .red : (frac >= 0.80 ? Color(red: 1, green: 0.76, blue: 0.22) : Color(red: 0.30, green: 0.85, blue: 0.48))
+                ctx.fill(Path(roundedRect: CGRect(x: 0, y: y, width: size.width, height: max(1, h)), cornerRadius: 1.5), with: .color(lit ? on : K.ledOff))
             }
-        }.frame(width: 7).clipShape(RoundedRectangle(cornerRadius: 2))
+        }.frame(width: 7)
     }
 }
 
@@ -115,11 +122,11 @@ struct Fader: View {
             let h = g.size.height - 34
             let sc = scale
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 2).fill(K.well).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17).offset(x: 15)
+                RoundedRectangle(cornerRadius: 2.5).fill(K.well).overlay(RoundedRectangle(cornerRadius: 2.5).stroke(K.line, lineWidth: 1)).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17).offset(x: 15)
                 ForEach(sc.marks, id: \.self) { m in
                     let strong = sc.strong == m
                     HStack(spacing: 2) {
-                        Rectangle().fill(strong ? K.accent : K.ink.opacity(0.3)).frame(width: strong ? 8 : 5, height: 1)
+                        Rectangle().fill(strong ? K.accent : K.dim.opacity(0.7)).frame(width: strong ? 8 : 5, height: 1)
                         if let t = sc.label?(m) { Text(t).font(.system(size: 8, weight: strong ? .bold : .regular).monospacedDigit()).foregroundStyle(strong ? K.accent : K.dim).fixedSize() }
                     }.offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - 5)
                 }
@@ -152,9 +159,11 @@ func dbText(_ v: Float) -> String { v <= -59.5 ? "-inf dB" : String(format: "%+.
 struct FaderCapShape: View {
     let tint: Color
     var body: some View {
-        RoundedRectangle(cornerRadius: 4).fill(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.62)], startPoint: .top, endPoint: .bottom))
-            .overlay(Rectangle().fill(tint).frame(height: 3))
-            .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 2, y: 2)
+        RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(red: 0.26, green: 0.31, blue: 0.42), Color(red: 0.11, green: 0.14, blue: 0.21)], startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line.opacity(2), lineWidth: 1))
+            .overlay(Capsule().fill(Color.white.opacity(0.92)).frame(width: 20, height: 2))
+            .overlay(alignment: .bottom) { Capsule().fill(tint).frame(width: 20, height: 3).padding(.bottom, 4) }
+            .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 3, y: 2)
     }
 }
 /// v26: the cap that watches its Live value: the one view that redraws on every frame of a glide
@@ -180,7 +189,7 @@ struct StripView: View {
         VStack(spacing: 6) {
             Group { if let i = s.icon { Image(nsImage: i).resizable() } else { Image(systemName: "waveform").resizable().scaledToFit().padding(6) } }
                 .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
-            LiveText(live: s.live) { dbText($0) }.font(.system(size: 11, weight: .medium).monospacedDigit())
+            LiveText(live: s.live) { dbText($0) }.font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(s.clip ? Color.white : K.accent)
                 .frame(width: 70, height: 20).background(s.clip ? Color.red.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
                 .help(s.clip ? "CLIP: this channel is above full scale; the limiter holds it" : "")
             StripOutMenu(s: s)
@@ -189,7 +198,7 @@ struct StripView: View {
                 MeterPair(lv: s.levels).padding(.vertical, 17)
                 Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66)
             }.frame(maxHeight: .infinity)
-            Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
+            Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(K.accent)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
             // a click greys it out and the channel is silent; a click again brings it back.
             // v21: a right click on the name tile chooses the channel's colour (the E16's colours), kept for this app
@@ -203,7 +212,7 @@ struct StripView: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
         }
-        .padding(.vertical, 10).frame(width: 112).background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
+        .padding(.vertical, 10).frame(width: 112).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
     }
 }
@@ -228,25 +237,26 @@ struct Root: View {
         HStack(spacing: 12) {
             // v32: RESET, the first button at the upper left
             Button { m.resetAll() } label: {
-                Text("RESET").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
+                Text("RESET").font(.system(size: 11, weight: .bold)).tracking(1.5).foregroundStyle(K.accent)
                     .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
                 .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
                 if !inWindow { Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(K.dim) }
-                Text(Shell.title).font(.system(size: 13, weight: .semibold)); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+                Text(Shell.title).font(.system(size: 15, weight: .thin)).tracking(8); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
             }
             .padding(.horizontal, 4).padding(.vertical, 3)
             .overlay(DragOut(tip: inWindow ? "\(APP_NAME). Drag to move the window." : "\(APP_NAME). Drag away from the menu bar to detach."))
-            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange) }
+            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(K.accent) }
         }.fixedSize()
     }
     var levels: some View {
         HStack(spacing: 12) {
-            Text("Duck depth").font(.system(size: 11)).foregroundStyle(K.dim)
+            KnobArc(frac: Double(m.duckDepth + 60) / 57).frame(width: 24, height: 24)
+            Text("DUCK DEPTH").font(.system(size: 10, weight: .semibold)).tracking(1.5).foregroundStyle(K.dim)
             Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
-                Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit())
+                Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.accent)
             }
             DefaultOutMenu()
             E16Button().pressHover()
@@ -261,7 +271,7 @@ struct Root: View {
     var icons: some View {
         HStack(spacing: 8) {
             // the plugin drawer needs the window: from the menu-bar panel this button detaches and opens it
-            HeadIcon(symbol: "sidebar.right", tint: inWindow && m.drawerOpen ? .orange : .white,
+            HeadIcon(symbol: "sidebar.right", tint: inWindow && m.drawerOpen ? K.accent : .white,
                      help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { if inWindow { m.drawerOpen.toggle() } else { m.drawerOpen = true } }
             if inWindow {
                 TopButton()
@@ -367,7 +377,7 @@ struct MasterStrip: View {
         VStack(spacing: 6) {
             Image(systemName: ms.mute ? "speaker.slash.fill" : "speaker.wave.3.fill").font(.system(size: 18)).frame(width: 30, height: 30)
                 .foregroundStyle(ms.mute ? K.dim : tint)
-            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : dbText(v)) : "fixed" }.font(.system(size: 11, weight: .medium).monospacedDigit())
+            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : dbText(v)) : "fixed" }.font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(m.strips.contains { $0.clip } ? Color.white : K.accent)
                 .frame(width: 70, height: 20).background(m.strips.contains { $0.clip } ? Color.red.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
             Text(ms.device.isEmpty ? "no output" : ms.device).font(.system(size: 9, weight: .medium)).lineLimit(1).foregroundStyle(K.dim)
                 .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
@@ -394,7 +404,21 @@ struct MasterStrip: View {
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
         }
         .padding(.vertical, 10).frame(width: 112)
-        .background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(tint.opacity(0.35), lineWidth: 1))
+        .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint.opacity(0.35), lineWidth: 1))
+    }
+}
+
+/// v35: a knob in the Illusion manner: a dark round cap, a short white pointer and a lit arc in the accent colour showing the value (frac 0...1)
+struct KnobArc: View {
+    let frac: Double
+    var body: some View {
+        let f = max(0, min(1, frac))
+        ZStack {
+            Circle().trim(from: 0.125, to: 0.875).stroke(K.ledOff, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(90))
+            Circle().trim(from: 0.125, to: 0.125 + 0.75 * f).stroke(K.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(90))
+            Circle().fill(LinearGradient(colors: [Color(red: 0.24, green: 0.28, blue: 0.38), Color(red: 0.08, green: 0.10, blue: 0.16)], startPoint: .top, endPoint: .bottom)).padding(4)
+            Capsule().fill(Color.white).frame(width: 1.5, height: 6).offset(y: -5).rotationEffect(.degrees(-135 + 270 * f))
+        }
     }
 }

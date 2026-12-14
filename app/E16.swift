@@ -332,15 +332,15 @@ struct E16Brightness: View {
         let pct = Int((e.brightness * 100).rounded())
         VStack(spacing: 12) {
             HStack(spacing: 6) {
-                Image(systemName: e.ledsMuted ? "lightbulb.slash" : (e.brightness < 0.35 ? "moon.fill" : "sun.max.fill")).font(.system(size: 11)).foregroundStyle(e.ledsMuted ? K.dim : .orange)
+                Image(systemName: e.ledsMuted ? "lightbulb.slash" : (e.brightness < 0.35 ? "moon.fill" : "sun.max.fill")).font(.system(size: 11)).foregroundStyle(e.ledsMuted ? K.dim : K.accent)
                 Text("E16").font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 6)
                 Text(e.connected ? "connected" : "not found").font(.system(size: 9, weight: .medium)).foregroundStyle(e.connected ? .green : .orange)
             }
             VStack(spacing: 6) {
-                Text(e.ledsMuted ? "dark" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(e.ledsMuted ? K.dim : .orange)
+                Text(e.ledsMuted ? "dark" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(e.ledsMuted ? K.dim : K.accent)
                 HStack(alignment: .top, spacing: 10) {
-                    Fader(db: Binding(get: { Float(e.brightness) }, set: { e.setBrightness(Double($0)) }), tint: .orange, scale: .linear(Float(E16Link.minBrightness), 1, home: 1)).frame(width: 40)
+                    Fader(db: Binding(get: { Float(e.brightness) }, set: { e.setBrightness(Double($0)) }), tint: K.accent, scale: .linear(Float(E16Link.minBrightness), 1, home: 1)).frame(width: 40)
                         .opacity(e.ledsMuted ? 0.45 : 1)
                     SegmentMeter(v: e.ledLevel).padding(.vertical, 12)
                 }.frame(height: 200)
@@ -368,8 +368,8 @@ struct LightButton: View {
         Button(action: action) {
             Text(lit ? name : name + " OFF").font(.system(size: 10, weight: .bold)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(width: 80, height: 28)
-                .background(lit ? Color.orange.opacity(0.9) : Color(white: 0.28), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(lit ? Color.black : Color(white: 0.55))
+                .background(lit ? K.accent.opacity(0.9) : Color(white: 0.28), in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(lit ? Color.white : Color(white: 0.55))
         }.buttonStyle(.plain).pressHover().help(help)
     }
 }

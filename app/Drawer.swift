@@ -57,7 +57,7 @@ struct Drawer: View {
                     ForEach(m.strips) { s in Text(s.name).tag(s.id) }
                 }.labelsHidden().frame(width: 170)
                 Spacer()
-                HeadIcon(symbol: "sidebar.right", tint: .orange, help: "Close the panel", id: "drawer-close") { m.drawerOpen = false }
+                HeadIcon(symbol: "sidebar.right", tint: K.accent, help: "Close the panel", id: "drawer-close") { m.drawerOpen = false }
             }
             if let s = m.panelStrip { RackBig(s: s) } else { Text("Choose an app above, or click an effect in a strip.").font(.system(size: 12)).foregroundStyle(K.dim) }
             if let u = m.panelUnit, let vc = u.vc {
