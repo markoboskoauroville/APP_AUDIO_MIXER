@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 33
+let VERSION = 34
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -68,14 +68,16 @@ struct FaderScale {
     let lo: Float, hi: Float
     let marks: [Float]
     let strong: Float?                 // the mark drawn brighter (0 dB)
+    let label: ((Float) -> String)?    // v33: the text printed beside each tick (nil = none)
     let home: Float?                   // where a double click sends it (nil = nowhere)
     let pos: (Float) -> CGFloat
     let val: (CGFloat) -> Float
-    static let db = FaderScale(lo: -60, hi: 6, marks: [6, 0, -10, -20, -40], strong: 0, home: 0, pos: Fader.pos, val: Fader.val)
+    /// v33 (Marko, 14.12.2026): ONE scale for every channel and MASTER: -inf at the bottom to +12 dB at the top, the ticks printed
+    static let db = FaderScale(lo: -60, hi: 12, marks: [12, 6, 0, -6, -12, -24, -40, -60], strong: 0, label: { dbMark($0) }, home: 0, pos: Fader.pos, val: Fader.val)
     static func linear(_ lo: Float, _ hi: Float, home: Float?) -> FaderScale {
         let span = hi - lo
         let marks: [Float] = [0.25, 0.5, 0.75, 1].map { lo + span * $0 }
-        return FaderScale(lo: lo, hi: hi, marks: marks, strong: nil, home: home,
+        return FaderScale(lo: lo, hi: hi, marks: marks, strong: nil, label: nil, home: home,
                           pos: { v in CGFloat((v - lo) / span) }, val: { p in lo + Float(p) * span })
     }
 }
@@ -90,26 +92,44 @@ struct Fader: View {
     let live: Live?
     /// explicit: the private @State would make the memberwise init file-private, and E16.swift uses this fader too
     init(db: Binding<Float>, tint: Color, scale: FaderScale = .db, live: Live? = nil) { _db = db; self.tint = tint; self.scale = scale; self.live = live }
-    static func pos(_ db: Float) -> CGFloat { db >= 0 ? 0.8 + CGFloat(db) / 6 * 0.2 : max(0, 0.8 * CGFloat(1 + db / 60)) }
-    static func val(_ p: CGFloat) -> Float { p >= 0.8 ? Float((p - 0.8) / 0.2 * 6) : Float(p / 0.8 - 1) * 60 }
+    /// v33: a console taper, wider near 0 dB: (dB, travel) corners, straight between them. -60 is "-inf" (silence), +12 the top.
+    static let taper: [(Float, CGFloat)] = [(-60, 0), (-40, 0.16), (-24, 0.34), (-12, 0.52), (-6, 0.64), (0, 0.76), (6, 0.88), (12, 1)]
+    static func pos(_ db: Float) -> CGFloat {
+        let d = max(-60, min(12, db))
+        for i in 1..<taper.count where d <= taper[i].0 {
+            let a = taper[i - 1], b = taper[i]
+            return a.1 + (b.1 - a.1) * CGFloat((d - a.0) / (b.0 - a.0))
+        }
+        return 1
+    }
+    static func val(_ p: CGFloat) -> Float {
+        let q = max(0, min(1, p))
+        for i in 1..<taper.count where q <= taper[i].1 {
+            let a = taper[i - 1], b = taper[i]
+            return a.0 + (b.0 - a.0) * Float((q - a.1) / (b.1 - a.1))
+        }
+        return 12
+    }
     var body: some View {
         GeometryReader { g in
             let h = g.size.height - 34
             let sc = scale
-            ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: 2).fill(K.well).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 2).fill(K.well).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17).offset(x: 15)
                 ForEach(sc.marks, id: \.self) { m in
                     let strong = sc.strong == m
-                    HStack(spacing: 3) { Rectangle().fill(Color.white.opacity(strong ? 0.6 : 0.25)).frame(width: 9, height: 1); Spacer() }
-                        .offset(y: 17 + h * (1 - sc.pos(m)))
+                    HStack(spacing: 2) {
+                        Rectangle().fill(strong ? K.accent : K.ink.opacity(0.3)).frame(width: strong ? 8 : 5, height: 1)
+                        if let t = sc.label?(m) { Text(t).font(.system(size: 8, weight: strong ? .bold : .regular).monospacedDigit()).foregroundStyle(strong ? K.accent : K.dim).fixedSize() }
+                    }.offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - 5)
                 }
                 if let live {
-                    FaderCap(live: live, h: h, tint: tint, pos: sc.pos)
+                    FaderCap(live: live, h: h, tint: tint, pos: sc.pos).offset(x: 2)
                 } else {
-                    FaderCapShape(tint: tint).offset(y: h * (1 - max(0, min(1, sc.pos(db)))))
+                    FaderCapShape(tint: tint).offset(x: 2, y: h * (1 - max(0, min(1, sc.pos(db)))))
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { e in
@@ -123,6 +143,10 @@ struct Fader: View {
         }
     }
 }
+
+/// v33: the text on a fader's tick, and the dB readout of every channel and MASTER ("-3.5 dB", never a percent)
+func dbMark(_ v: Float) -> String { v <= -59.5 ? "-inf" : (v > 0 ? "+\(Int(v))" : "\(Int(v))") }
+func dbText(_ v: Float) -> String { v <= -59.5 ? "-inf dB" : String(format: "%+.1f dB", v) }
 
 /// the cap of a fader
 struct FaderCapShape: View {
@@ -156,13 +180,14 @@ struct StripView: View {
         VStack(spacing: 6) {
             Group { if let i = s.icon { Image(nsImage: i).resizable() } else { Image(systemName: "waveform").resizable().scaledToFit().padding(6) } }
                 .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
-            LiveText(live: s.live) { $0 <= -59.5 ? "off" : String(format: "%+.1f", $0) }.font(.system(size: 11, weight: .medium).monospacedDigit())
-                .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
+            LiveText(live: s.live) { dbText($0) }.font(.system(size: 11, weight: .medium).monospacedDigit())
+                .frame(width: 70, height: 20).background(s.clip ? Color.red.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
+                .help(s.clip ? "CLIP: this channel is above full scale; the limiter holds it" : "")
             StripOutMenu(s: s)
             RackView(s: s, tint: tint)
             HStack(spacing: 5) {
                 MeterPair(lv: s.levels).padding(.vertical, 17)
-                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 40)
+                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66)
             }.frame(maxHeight: .infinity)
             Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(.orange)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
@@ -178,7 +203,7 @@ struct StripView: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
         }
-        .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
+        .padding(.vertical, 10).frame(width: 112).background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
     }
 }
@@ -342,8 +367,8 @@ struct MasterStrip: View {
         VStack(spacing: 6) {
             Image(systemName: ms.mute ? "speaker.slash.fill" : "speaker.wave.3.fill").font(.system(size: 18)).frame(width: 30, height: 30)
                 .foregroundStyle(ms.mute ? K.dim : tint)
-            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : "\(Int((v * 100).rounded())) %") : "fixed" }.font(.system(size: 11, weight: .medium).monospacedDigit())
-                .frame(width: 58, height: 20).background(K.well, in: RoundedRectangle(cornerRadius: 3))
+            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : dbText(v)) : "fixed" }.font(.system(size: 11, weight: .medium).monospacedDigit())
+                .frame(width: 70, height: 20).background(m.strips.contains { $0.clip } ? Color.red.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
             Text(ms.device.isEmpty ? "no output" : ms.device).font(.system(size: 9, weight: .medium)).lineLimit(1).foregroundStyle(K.dim)
                 .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
             Text("SYSTEM").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 70, height: 16)
@@ -351,7 +376,7 @@ struct MasterStrip: View {
             HStack(spacing: 5) {
                 MeterPair(lv: ms.levels).padding(.vertical, 17)
                     .help("The loudest app after its fader: what this mixer hands the output, before the system volume")
-                Fader(db: Binding(get: { ms.vol }, set: { ms.set(vol: $0) }), tint: tint, scale: .linear(0, 1, home: nil), live: ms.live).frame(width: 40)
+                Fader(db: Binding(get: { ms.live.v }, set: { ms.set(db: $0) }), tint: tint, live: ms.live).frame(width: 66)
                     .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35)
             }.frame(maxHeight: .infinity)
             // v26: the same fixed place also says when another app changes the volume while MASTER moves (no layout shift)
@@ -368,7 +393,7 @@ struct MasterStrip: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
         }
-        .padding(.vertical, 10).frame(width: 86)
+        .padding(.vertical, 10).frame(width: 112)
         .background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(tint.opacity(0.35), lineWidth: 1))
     }

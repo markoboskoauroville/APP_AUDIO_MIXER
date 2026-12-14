@@ -127,7 +127,7 @@ final class E16Link: ObservableObject {
         let grey = [14, 14, 14]
         var labels: [String] = [], rings: [Ring] = []
         labels.append("MSTR")
-        rings.append(ring(ms.mute ? grey : m.rgb7(Master.id), Double(ms.vol)))
+        rings.append(ring(ms.mute ? grey : m.rgb7(Master.id), Double(Fader.pos(ms.dbValue()))))
         for _ in 1..<E16Link.firstStripKnob { labels.append(""); rings.append(Ring(r: 0, g: 0, b: 0, amount: 0)) }
         for i in 0..<E16Link.stripKnobs {
             guard i < strips.count else { labels.append(""); rings.append(Ring(r: 0, g: 0, b: 0, amount: 0)); continue }
@@ -176,7 +176,7 @@ final class E16Link: ObservableObject {
             // clockwise 0x7F...0x78 (two's complement), so step > 0 = clockwise = louder. v23: it glides there (the same Glide
             // as the strips) instead of jumping a step per message.
             if knob == 0 {
-                m.glideMaster(to: m.masterTarget() + Float(step) * (shift ? 0.0025 : 0.01))
+                m.glideMaster(to: m.masterTarget() + Float(step) * (shift ? 0.1 : 0.5))   // v33: dB, as every strip
                 return
             }
             let i = knob - E16Link.firstStripKnob
@@ -257,15 +257,15 @@ extension Mixer {
     static var glides: [String: Glide] = [:]
     /// v23, for GET /e16/log: MASTER's glide frame by frame (time, target, position written)
     static var masterTrace: [(Double, Double, Double)] = []
-    func masterTarget() -> Float { Mixer.glides[Master.id].map { Float($0.target) } ?? (Master.shared.deviceVolume() ?? Master.shared.vol) }
+    func masterTarget() -> Float { Mixer.glides[Master.id].map { Fader.val($0.target) } ?? Master.shared.dbValue() }   // dB
     func stopMasterGlide() { Mixer.glides[Master.id] = nil }
     func glideMaster(to v: Float) {
         let ms = Master.shared
         guard ms.settable else { return }
-        if ms.mute && v > ms.vol { ms.set(mute: false) }
-        let t = CGFloat(max(0, min(1, v)))
+        if ms.mute && v > -59.5 { ms.set(mute: false) }
+        let t = Fader.pos(max(-60, min(12, v)))
         // v24: a new glide starts where the DEVICE is (the fader can be behind a change from outside)
-        if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = CGFloat(ms.deviceVolume() ?? ms.vol); Mixer.glides[Master.id] = g }
+        if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = Fader.pos(ms.dbValue()); Mixer.glides[Master.id] = g }
         startGlideClock()
     }
     private func startGlideClock() {
@@ -277,7 +277,7 @@ extension Mixer {
     func glideTarget(_ s: Strip) -> Float { Mixer.glides[s.id].map { Fader.val($0.target) } ?? s.db }
     func stopGlide(_ s: Strip) { Mixer.glides[s.id] = nil }
     func glide(_ s: Strip, to db: Float, quick: Bool) {
-        let t = Fader.pos(max(-60, min(6, db)))
+        let t = Fader.pos(max(-60, min(12, db)))
         let w: CGFloat = quick ? 22 : 9                 // a turn follows the hand closely; a push takes about half a second
         if let g = Mixer.glides[s.id] { g.target = t; g.w = w } else { let g = Glide(target: t, w: w); g.pos = Fader.pos(s.db); Mixer.glides[s.id] = g }
         startGlideClock()
@@ -296,13 +296,13 @@ extension Mixer {
     private func glideStep(_ dt: CGFloat) {
         for (id, g) in Mixer.glides {
             if id == Master.id {
-                var x = Mixer.spring(g, g.pos ?? CGFloat(Master.shared.vol), dt)
-                if abs(g.target - x) < 0.0005 && abs(g.vel) < 0.005 {
+                var x = Mixer.spring(g, g.pos ?? Fader.pos(Master.shared.dbValue()), dt)
+                if abs(g.target - x) < 0.0015 && abs(g.vel) < 0.01 {
                     x = g.target; Mixer.glides[id] = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { Master.shared.read() }   // the fader follows the device again
                 }
                 x = max(0, min(1, x)); g.pos = x
-                Master.shared.write(vol: Float(x))
+                Master.shared.applyDb(Fader.val(x))
                 Mixer.masterTrace.append((CACurrentMediaTime(), Double(g.target), Double(x)))
                 if Mixer.masterTrace.count > 600 { Mixer.masterTrace.removeFirst(Mixer.masterTrace.count - 600) }
                 continue

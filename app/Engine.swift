@@ -11,6 +11,16 @@ import Darwin
 import QuartzCore
 
 /// what the audio thread reads and writes; plain numbers, no locks
+/// v33: gain above 0 dB can push a sample past full scale. Only while the gain is above unity (so every channel at or below 0 dB
+/// stays bit for bit as it was) a soft limiter takes the peaks: straight to 0.9, then a tanh knee that never passes 1.0.
+@inline(__always) func softLimit(_ x: Float, _ hit: inout Bool) -> Float {
+    let a = x < 0 ? -x : x
+    if a <= 0.9 { return x }
+    hit = true
+    let y = 0.9 + 0.1 * tanhf((a - 0.9) / 0.1)
+    return x < 0 ? -y : y
+}
+
 final class DSP {
     var target: Float = 1          // linear gain wanted
     var cur: Float = 1             // linear gain now (ramped)
@@ -20,6 +30,7 @@ final class DSP {
     // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
     var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
     var rawPeak: Float = 0
+    var clips = 0                  // v33: buffers whose gain-boosted samples went past full scale (the limiter held them)
     /// v29: the input buffers that belong to the OUTPUT device, before the tap's own. An aggregate built on a device that also
     /// has inputs (BlackHole 2ch, Mantra VirtualCam, ZoomAudioDevice) hands the IOProc that device's input first and the tap
     /// after it; up to v28 render read buffer 0 = BlackHole's own input (silence, or our own sound again), never the app.
@@ -35,6 +46,8 @@ final class Strip: ObservableObject, Identifiable {
     var db: Float { didSet { if live.v != db { live.v = db } } }
     let live: Live
     @Published var mute = false
+    @Published var clip = false                 // v33: red clip light (held 1.5 s)
+    var clipSeen = 0, clipUntil = Date.distantPast
     @Published var sounding = false
     /// 0...1, for the screen. v26: the meter in its own small object, so 25 updates a second redraw two bars, not the column
     let levels = Levels()
@@ -115,11 +128,11 @@ final class Mixer: ObservableObject {
         return !duckExceptNames.contains { n.contains($0.lowercased()) }
     }
     // the bottom of the fader (-60) is silence, not a quiet -60 dB (v14)
-    func effective(_ s: Strip) -> Float { (s.mute || s.db <= -59.9) ? 0 : Self.lin(s.db) * (ducked(s) ? Self.lin(duckDb) : 1) }
+    func effective(_ s: Strip) -> Float { (s.mute || s.db <= -59.9) ? 0 : Self.lin(s.db) * Self.lin(Master.shared.boost) * (ducked(s) ? Self.lin(duckDb) : 1) }
     func apply() { for s in strips { s.dsp.target = effective(s) } }
 
     func set(_ s: Strip, db: Float? = nil, mute: Bool? = nil) {
-        if let d = db { s.db = max(-60, min(6, d)); saveLater("db." + s.id, s.db) }
+        if let d = db { s.db = max(-60, min(12, d)); saveLater("db." + s.id, s.db) }
         if let m = mute { s.mute = m }
         apply()
     }
@@ -133,6 +146,9 @@ final class Mixer: ObservableObject {
             if s.db != 0 || s.mute { changed += 1 }
             s.db = 0; s.mute = false; saveLater("db." + s.id, 0)
         }
+        let ms = Master.shared
+        if ms.settable { if abs(ms.live.v) > 0.05 || ms.boost > 0 { changed += 1 }; ms.set(db: 0) }
+        if ms.mute && ms.canMute { ms.set(mute: false); changed += 1 }
         apply()
         return changed
     }
@@ -187,6 +203,8 @@ final class Mixer: ObservableObject {
         }
         var ml: Float = 0, mr: Float = 0
         for s in strips {
+            if s.dsp.clips != s.clipSeen { s.clipSeen = s.dsp.clips; s.clipUntil = Date().addingTimeInterval(1.5) }
+            let c = Date() < s.clipUntil; if c != s.clip { s.clip = c }
             let l = s.dsp.peakL, r = s.dsp.peakR
             s.dsp.peakL = 0; s.dsp.peakR = 0
             let nl = show(l, s.meterL), nr = show(r, s.meterR)
@@ -390,6 +408,7 @@ final class Mixer: ObservableObject {
         var g1 = g0
         if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
         g.cur = g1
+        let lim = g0 > 1.0001 || g1 > 1.0001; var hit = false
         var ib = skip, ic = 0, ch = 0
         var pl = g.peakL, pr = g.peakR
         for b in outs {
@@ -404,7 +423,8 @@ final class Mixer: ObservableObject {
                     for i in 0..<m {
                         let x = src[i * st + ic]; let ax = x < 0 ? -x : x
                         if ax > pk { pk = ax }
-                        d[i * n + c] = x * (g0 + (g1 - g0) * Float(i) / Float(fr))
+                        let y = x * (g0 + (g1 - g0) * Float(i) / Float(fr))
+                        d[i * n + c] = lim ? softLimit(y, &hit) : y
                     }
                     if pk > g.rawPeak { g.rawPeak = pk }
                     if m < fr { for i in m..<fr { d[i * n + c] = 0 } }
@@ -416,6 +436,7 @@ final class Mixer: ObservableObject {
                 ch += 1
             }
         }
+        if hit { g.clips &+= 1 }
         g.peakL = pl; g.peakR = ch > 1 ? pr : pl
     }
     /// the same with a rack: tap -> two plain channels (meter here) -> the effects -> fader -> speakers
@@ -449,13 +470,15 @@ final class Mixer: ObservableObject {
         if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
         g.cur = g1
         var oc = 0
+        let lim = g0 > 1.0001 || g1 > 1.0001; var hit = false
+        defer { if hit { g.clips &+= 1 } }
         for b in outs {
             guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let n = max(1, Int(b.mNumberChannels)); let fr = min(frames, Int(b.mDataByteSize) / (4 * n))
             for k in 0..<n {
                 if oc < 2 {
                     let src = oc == 0 ? c.res0 : c.res1
-                    for i in 0..<fr { d[i * n + k] = src[i] * (g0 + (g1 - g0) * Float(i) / Float(frames)) }
+                    for i in 0..<fr { let y = src[i] * (g0 + (g1 - g0) * Float(i) / Float(frames)); d[i * n + k] = lim ? softLimit(y, &hit) : y }
                 } else { for i in 0..<fr { d[i * n + k] = 0 } }
                 oc += 1
             }

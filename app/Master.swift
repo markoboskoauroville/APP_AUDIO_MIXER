@@ -16,7 +16,30 @@ final class Master: ObservableObject {
     static let id = "master"                       // its colour is kept as colour.master, as an app's is kept by bundle id
     /// v26: the cap and the readout watch `live`, not the whole strip (Marko, 13.12.2026: "It must be smooth."). `vol` itself
     /// is no longer published: a glide changes it 60 times a second and only the cap and the number may redraw.
-    var vol: Float = 0 { didSet { if live.v != vol { live.v = vol } } }   // 0...1, the macOS volume
+    var vol: Float = 0 {                                                  // 0...1, the macOS volume
+        didSet {
+            if vol < 0.9999, boost != 0 { boost = 0; DispatchQueue.main.async { Mixer.shared.apply() } }   // below full volume there is no boost
+            let d = dbValue(); if live.v != d { live.v = d }
+        }
+    }
+    /// v33 (Marko, 14.12.2026: "They should all be the same, and they should all go to +12"): MASTER is a dB fader like every strip.
+    /// Up to 0 dB it is the Mac's volume (0 dB = the volume at 100 %, -6 dB = half the amplitude ...). The system volume cannot
+    /// go past 100 %, so ABOVE 0 dB the volume stays at 100 % and the extra gain (up to +12 dB) is added to every app strip.
+    var boost: Float = 0
+    /// the fader's value in dB: the boost when the volume is at full, else the volume as dB (about -inf at 0)
+    func dbValue() -> Float { vol >= 0.9999 ? boost : (vol <= 0.0005 ? -60 : 20 * log10f(vol)) }
+    /// the one way the fader, the E16 glide, the API and RESET move MASTER
+    func applyDb(_ d: Float) {
+        let x = max(-60, min(12, d))
+        if x > 0 { boost = x; write(vol: 1); Mixer.shared.apply() }
+        else { let was = boost; boost = 0; write(vol: x <= -59.5 ? 0 : powf(10, x / 20)); if was != 0 { Mixer.shared.apply() } }
+        let dv = dbValue(); if live.v != dv { live.v = dv }
+    }
+    func set(db d: Float) {
+        Mixer.shared.stopMasterGlide()
+        applyDb(d)
+        if mute && d > -59.5 { set(mute: false) }
+    }
     let live = Live(0)
     @Published var mute = false
     @Published var settable = false                // the device has a volume this app can set
@@ -189,7 +212,7 @@ final class Master: ObservableObject {
     }
 
     var json: [String: Any] {
-        ["volume": Double(vol), "percent": Int((vol * 100).rounded()), "mute": mute, "settable": settable, "can_mute": canMute,
+        ["db": Double(dbValue()), "boost_db": Double(boost), "volume": Double(vol), "mute": mute, "settable": settable, "can_mute": canMute,
          "device": device, "colour": Mixer.shared.rgb7(Master.id), "meter": [Double(meterL), Double(meterR)], "device_writes": writes, "echoes": echoes, "outside_changes": outside]
     }
 }

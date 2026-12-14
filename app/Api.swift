@@ -108,7 +108,7 @@ final class Api {
         case ("GET", "/"):
             return json(["about": "Application Audio Mixer (Mantra) v\(VERSION). One fader per app that makes sound.",
                          "GET /apps": "every strip: name, db, mute, meter, ducked",
-                         "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (off) ... +6",
+                         "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
@@ -116,7 +116,7 @@ final class Api {
                          "POST /fx": "{app, add?: effect name} or {app, index, do: open|bypass|remove}  the rack of one app",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state, permission text, window {detached, top}, master, e16",
-                         "POST /master": "{volume?: 0...1, mute?: bool}  MASTER: the Mac's own output volume (nothing captured)",
+                         "POST /master": "{db?: -60 (-inf) ... +12, volume?: 0...1, mute?: bool}  MASTER as a dB fader (v33): up to 0 dB the Mac's volume (0 dB = 100 %), above 0 dB the volume stays at 100 % and every app gets the extra gain",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
                          "POST /e16": "{brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
@@ -129,7 +129,10 @@ final class Api {
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit]])
         case ("POST", "/master"):
             let ms = Master.shared
-            if let v = r.body["volume"] as? NSNumber {
+            if let d = r.body["db"] as? NSNumber {
+                guard ms.settable else { return fail("the output \(ms.device) has no volume this app can set", 409) }
+                ms.set(db: d.floatValue)
+            } else if let v = r.body["volume"] as? NSNumber {
                 guard ms.settable else { return fail("the output \(ms.device) has no volume this app can set", 409) }
                 ms.set(vol: v.floatValue)
             }
@@ -175,7 +178,7 @@ final class Api {
             // v23: bytes as if the E16 sent them, e.g. {"bytes": [176, 1, 1]} = knob 1 one click clockwise
             guard let b = r.body["bytes"] as? [NSNumber], b.count >= 3 else { return fail("bytes: [status, data1, data2]") }
             E16Link.shared.inject(b.map { UInt8(truncatingIfNeeded: $0.intValue) })
-            return json(["ok": true, "target": Double(m.masterTarget()), "volume": Double(Master.shared.vol)])
+            return json(["ok": true, "target_db": Double(m.masterTarget()), "db": Double(Master.shared.dbValue()), "volume": Double(Master.shared.vol)])
         case ("POST", "/colour"):
             guard let q = r.body["app"] as? String else { return fail("app missing") }
             var id = Master.id
