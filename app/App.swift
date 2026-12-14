@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 42
+let VERSION = 43
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -251,6 +251,7 @@ struct Root: View {
     // the header in four groups (v18), each laid out at its full width
     var title: some View {
         HStack(spacing: 12) {
+            AAMBadge()                                  // v43: the E16 badge, first in the row (kits/e16-badge)
             // v32: RESET, the first button at the upper left
             Button { m.resetAll() } label: {
                 Text("RESET").font(K.cond(15)).tracking(0.5).foregroundStyle(K.accent)
@@ -278,7 +279,6 @@ struct Root: View {
                 Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
             }
             DefaultOutMenu()
-            E16Button().pressHover()
         }.fixedSize()
     }
     var actions: some View {
@@ -351,7 +351,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if (UserDefaults.standard.array(forKey: "colour.master") as? [Int]) == [127, 70, 70] { UserDefaults.standard.removeObject(forKey: "colour.master") }
             UserDefaults.standard.set(true, forKey: "v36.masterColour")
         }
-        E16Link.migrate(); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
+        E16Theme.accent = { K.accent }; E16Theme.dim = { K.dim }; E16Theme.hot = { K.hot }; E16Theme.meter = { K.meterBar }
+        E16Theme.panelBG = { AnyShapeStyle(K.bg) }; E16Theme.ink = { K.ink }
+        E16Link.migrate(); E16Hub.shared.start(app: APP_NAME); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
         // v17 detachable into its own window (Detach.swift)
         Shell.shared.start()
@@ -361,7 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Shell.shared.detach() }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 
@@ -376,22 +378,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// "E16": green = the OXI E16 is connected and controls this mixer; amber = not found (it connects when plugged in).
-/// v27 (Marko, 13.12.2026: "disabling OX E16 is not needed. It's always enabled, and now left-click is opening up light
-/// control"): no on/off any more; a left click (and a right click, as before) opens the light control (E16Brightness).
-struct E16Button: View {
+/// v43 (14.12.2026): THE E16 BADGE of MANTRA_MANIFEST kits/e16-badge, upper left before RESET, the same in every app that
+/// uses the E16 (Marko: "E16, this small badge will be everywhere, upper left corner ... in AAM before reset"). Left click =
+/// the E16 works here (exclusive); right click = its lights and screen (the panel of v21-v27, now the kit's), with AAM's fader.
+struct AAMBadge: View {
     @ObservedObject var e = E16Link.shared
-    @State private var bright = false
     var body: some View {
-        Button { bright.toggle() } label: {
-            // v27b (Marko, 13.12.2026: "just make it the same as before, same look"): the v26 badge, word only
-            Text("E16").font(K.cond(14)).tracking(0.5).frame(width: 38, height: 20)
-                .background(e.connected ? K.accent : Color(white: 0.40), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(.black)
-        }.buttonStyle(.plain)
-        .overlay(RightClick { bright = true })
-        .popover(isPresented: $bright, arrowEdge: .bottom) { E16Brightness() }
-        .help(e.connected ? "The OXI E16 controls this mixer: knob 1 = MASTER, knobs 5-16 = the apps. Click: its lights and screen." : "The OXI E16 is not found. It connects by itself when it is plugged in. Click: its lights and screen.")
+        E16Badge(connected: e.connected, fader: { b in
+            AnyView(Fader(db: Binding(get: { Float(b.wrappedValue) }, set: { b.wrappedValue = Double($0) }), tint: K.accent,
+                          scale: .linear(Float(E16Light.minBrightness), 1, home: 1)))
+        })
     }
 }
 

@@ -62,48 +62,7 @@ extension Mixer {
     }
 }
 
-/// Right-click (or Control-click) on the view it lies over; a plain click goes through to the control under it.
-/// Two ways in (v22): an event monitor, and AppKit's own hit test, which answers "here" only for a right click. In v21 the
-/// monitor alone opened the E16 popup but not the colour picker of a strip inside the strips' ScrollView (13.12.2026).
-struct RightClick: NSViewRepresentable {
-    let action: () -> Void
-    func makeNSView(context: Context) -> RightClickView { let v = RightClickView(); v.action = action; return v }
-    func updateNSView(_ v: RightClickView, context: Context) { v.action = action }
-}
-final class RightClickView: NSView {
-    var action: (() -> Void)?
-    private var monitor: Any?
-    /// for GET /status: right clicks the monitors saw in their window, and how many opened something (by which way)
-    static var seen = 0, byMonitor = 0, byHit = 0
-    private static func isRight(_ e: NSEvent) -> Bool {
-        e.type == .rightMouseDown || e.type == .rightMouseUp || ((e.type == .leftMouseDown || e.type == .leftMouseUp) && e.modifierFlags.contains(.control))
-    }
-    override func hitTest(_ p: NSPoint) -> NSView? {
-        guard let e = NSApp.currentEvent, RightClickView.isRight(e), !isHiddenOrHasHiddenAncestor else { return nil }
-        return frame.contains(p) ? self : nil
-    }
-    override func rightMouseDown(with e: NSEvent) { RightClickView.byHit += 1; action?() }
-    override func mouseDown(with e: NSEvent) {
-        if e.modifierFlags.contains(.control) { RightClickView.byHit += 1; action?() } else { super.mouseDown(with: e) }
-    }
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
-        guard window != nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
-            guard let self, let w = self.window, e.window === w, !self.isHiddenOrHasHiddenAncestor else { return e }
-            if e.type == .leftMouseDown && !e.modifierFlags.contains(.control) { return e }
-            RightClickView.seen += 1
-            let p = self.convert(e.locationInWindow, from: nil)
-            guard self.bounds.contains(p) else { return e }
-            RightClickView.byMonitor += 1
-            let a = self.action
-            DispatchQueue.main.async { a?() }
-            return nil
-        }
-    }
-    deinit { if let m = monitor { NSEvent.removeMonitor(m) } }
-}
+// RightClick and RightClickView moved to MANTRA_MANIFEST kits/e16-badge (E16Kit.swift, v43): the E16 badge uses it in every app.
 
 /// The colour picker of one channel: the E16's colours in a grid, the one in use ringed, Default to go back.
 struct ColourPicker: View {

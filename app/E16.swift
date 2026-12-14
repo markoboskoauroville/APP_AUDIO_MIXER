@@ -27,36 +27,28 @@ final class E16Link: ObservableObject {
     /// eyes"): every colour sent to the E16 is multiplied by it. Kept. v27: 1 ... 100 %; darkness only by the mute below
     /// (Marko: "Light control needs to actually control lights ... only visibility. Under this visibility slider, there will be
     /// only a slider like a mute, and when I click this mute on the label of this slider, it is actually dark. It's no light.")
-    @Published var brightness: Double = max(E16Link.minBrightness, UserDefaults.standard.object(forKey: "e16Brightness") as? Double ?? 1)
-    static let minBrightness = 0.01
-    /// v27: the LEDS mute: every ring black and empty; a click again brings back the brightness. Kept.
-    @Published var ledsMuted: Bool = UserDefaults.standard.bool(forKey: "e16LedsMuted")
-    func setLedsMuted(_ m: Bool) {
-        if m != ledsMuted { ledsMuted = m }
-        UserDefaults.standard.set(m, forKey: "e16LedsMuted")
-    }
-    /// the brightness the rings get now (0 while muted)
-    var ledLevel: Double { ledsMuted ? 0 : brightness }
-    /// v27, once: the E16 switch is gone (saved "off" -> on); a v25 brightness of 0 becomes the mute (with 30 % behind it)
+    /// v43 (14.12.2026): the lights are the same for every app that uses the E16 (kits/e16-badge E16Light,
+    /// ~/.config/mantra-e16-light.json); AAM's own settings of v21-v27 seed that file once (E16Link.migrate).
+    static let minBrightness = E16Light.minBrightness
+    var brightness: Double { E16Light.shared.brightness }
+    var ledsMuted: Bool { E16Light.shared.ledsMuted }
+    var screen: Double { E16Light.shared.screen }
+    func setLedsMuted(_ m: Bool) { E16Light.shared.setLedsMuted(m) }
+    var ledLevel: Double { E16Light.shared.ledLevel }
+    /// v27, once: the E16 switch is gone (saved "off" -> on); a v25 brightness of 0 becomes the mute (with 30 % behind it).
+    /// v43: then the old settings seed the shared light file (only when it does not exist yet).
     static func migrate() {
         let d = UserDefaults.standard
-        guard !d.bool(forKey: "e16Migrated27") else { return }
-        d.set(true, forKey: "e16")
-        if let b = d.object(forKey: "e16Brightness") as? Double, b < 0.01 { d.set(0.3, forKey: "e16Brightness"); d.set(true, forKey: "e16LedsMuted") }
-        d.set(true, forKey: "e16Migrated27")
+        if !d.bool(forKey: "e16Migrated27") {
+            d.set(true, forKey: "e16")
+            if let b = d.object(forKey: "e16Brightness") as? Double, b < 0.01 { d.set(0.3, forKey: "e16Brightness"); d.set(true, forKey: "e16LedsMuted") }
+            d.set(true, forKey: "e16Migrated27")
+        }
+        E16Light.shared.seed(brightness: d.object(forKey: "e16Brightness") as? Double ?? 1, ledsMuted: d.bool(forKey: "e16LedsMuted"),
+                             screen: d.object(forKey: "e16Screen") as? Double ?? 1)
     }
-    /// v25 (Marko: "If brightness of the screen can be controlled, matrix display screen, then I need two faders"): the E16's
-    /// screen. Its brightness cannot be set from the computer (OXI's Remote Mode has ENTER, EXIT, LED, LED RING and the OLED
-    /// FRAMEBUFFER, LABELS, SCANLINE, RECTANGLE, CLEAR only; no brightness or contrast; the OXI App and the firmware notes have
-    /// none either). What can be done: CLEAR = every pixel dark. So SCREEN is 0 (dark) or 100 % (on, at the E16's own
-    /// brightness). Kept; sent again on every connect.
-    @Published var screen: Double = UserDefaults.standard.object(forKey: "e16Screen") as? Double ?? 1
-    func setScreen(on: Bool) { setScreen(on ? 1 : 0) }
-    func setScreen(_ v: Double) {
-        let s = v >= 0.5 ? 1.0 : 0.0
-        if s != screen { screen = s }
-        UserDefaults.standard.set(s, forKey: "e16Screen")
-    }
+    func setScreen(on: Bool) { E16Light.shared.setScreen(on: on) }
+    func setScreen(_ v: Double) { E16Light.shared.setScreen(on: v >= 0.5) }
     private var screenSent: Bool?                 // what the screen shows now: labels (true), cleared (false), unknown (nil)
     /// v25, for GET /e16: the last messages sent to the E16 (time, what, bytes)
     static var sentLog: [(Double, String, Int)] = []
@@ -67,15 +59,8 @@ final class E16Link: ObservableObject {
         sendQ.async { p.send(bytes) }
         E16Link.sentLog.append((CACurrentMediaTime(), what, bytes.count)); if E16Link.sentLog.count > 60 { E16Link.sentLog.removeFirst(E16Link.sentLog.count - 60) }
     }
-    /// the LEDS slider and POST /e16 brightness: 1 ... 100 %. Moving it while muted lights the LEDs again (as a channel fader
-    /// does not, but here the slider IS the light). POST /e16 {brightness: 0} still means dark: it mutes (v25 clients).
-    func setBrightness(_ v: Double) {
-        if v <= 0.001 { setLedsMuted(true); return }
-        let b = max(E16Link.minBrightness, min(1, v))
-        if b != brightness { brightness = b }
-        UserDefaults.standard.set(b, forKey: "e16Brightness")
-        if ledsMuted { setLedsMuted(false) }
-    }
+    /// POST /e16 brightness: 1 ... 100 %; 0 = dark (the mute)
+    func setBrightness(_ v: Double) { E16Light.shared.setBrightness(v) }
     static let firstStripKnob = 4                 // 0-based: knob 5 is the first app
     static let stripKnobs = 16 - firstStripKnob   // twelve apps on the E16
     private var port: E16Port?
@@ -145,13 +130,11 @@ final class E16Link: ObservableObject {
     /// ~/.config/mantra-e16-owner.json while it holds the E16 (MIXING for Live); AAM then lets go without a word to the
     /// device (no EXIT: the other app holds Remote Mode), ignores the knobs, and takes the E16 again within 3 s when the
     /// file is gone or its pid is dead. Marko, 14.12.2026: "When I press Mixing on my E16 ... I'm controlling my mixer".
-    static let ownerFile = NSHomeDirectory() + "/.config/mantra-e16-owner.json"
     private(set) var yieldedTo: String?
+    /// v43: through the kit (kits/e16-badge): the holder chosen by a click on any app's badge; nobody chosen = AAM (default)
     static func otherOwner() -> String? {
-        guard let d = FileManager.default.contents(atPath: ownerFile),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let pid = (j["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid(), kill(pid, 0) == 0 else { return nil }
-        return (j["owner"] as? String ?? "another app") + " " + (j["mode"] as? String ?? "")
+        guard let h = E16Owner.holderName(), h != APP_NAME else { return nil }
+        return h
     }
     private func tick() {
         ticks += 1
@@ -346,104 +329,5 @@ extension Mixer {
     }
 }
 
-// MARK: v21, the LEDs' brightness. Marko, 13.12.2026: "a slider, exactly the same slider ... popping up when I right-click on
-// e16 ... It shows the lightness very sexy with this woo meter, but this time woo meter is making segments, like old W meters
-// with multiple square LEDs in that style, to see how much brightness is there. Make it sexy and beautiful, please."
-
-/// the popup (v27): LEDS = the lights' brightness (1-100 %) with its MUTE on the label (dark = no light at all, a click again
-/// brings the brightness back); SCREEN = an on/off switch (the E16 takes no screen brightness: on = shown, off = blank).
-/// Marko, 13.12.2026: "For the display there, it doesn't make any sense to have a slider because it's only on or off. There is
-/// no brightness, so just make an on-off switch."
-struct E16Brightness: View {
-    @ObservedObject var e = E16Link.shared
-    var body: some View {
-        let pct = Int((e.brightness * 100).rounded())
-        VStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: e.ledsMuted ? "lightbulb.slash" : (e.brightness < 0.35 ? "moon.fill" : "sun.max.fill")).font(.system(size: 11)).foregroundStyle(e.ledsMuted ? K.dim : K.accent)
-                Text("E16").font(.system(size: 12, weight: .semibold))
-                Spacer(minLength: 6)
-                Text(e.connected ? "connected" : "not found").font(.system(size: 9, weight: .medium)).foregroundStyle(e.connected ? K.accent : K.dim)
-            }
-            VStack(spacing: 6) {
-                Text(e.ledsMuted ? "dark" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(e.ledsMuted ? K.dim : K.accent)
-                HStack(alignment: .top, spacing: 10) {
-                    Fader(db: Binding(get: { Float(e.brightness) }, set: { e.setBrightness(Double($0)) }), tint: K.accent, scale: .linear(Float(E16Link.minBrightness), 1, home: 1)).frame(width: 40)
-                        .opacity(e.ledsMuted ? 0.45 : 1)
-                    SegmentMeter(v: e.ledLevel).padding(.vertical, 12)
-                }.frame(height: 200)
-                // v27b (Marko, 13.12.2026: "for switching off the display next to LED mute, it should be the same, exactly the same
-                // design button, so I can just click left, right"): one row, the same button twice: left = the LEDs, right = the screen
-                HStack(spacing: 8) {
-                    LightButton(name: "LEDS", lit: !e.ledsMuted,
-                                help: e.ledsMuted ? "The E16's lights are off (every ring dark). Click: back to \(pct) %." : "Click: every light on the E16 off. The slider sets how bright they are.") { e.setLedsMuted(!e.ledsMuted) }
-                    LightButton(name: "SCREEN", lit: e.screen >= 0.5,
-                                help: e.screen >= 0.5 ? "The E16's screen shows the labels. Click: the screen blank." : "The E16's screen is blank. Click: the labels back.") { e.setScreen(on: e.screen < 0.5) }
-                }
-            }
-        }
-        .padding(14).frame(width: 200).background(K.bg).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
-    }
-}
-
-/// v27b: the E16 popup's on/off button (LEDS, SCREEN): one component, lit orange = on, grey with "OFF" = off
-struct LightButton: View {
-    let name: String
-    let lit: Bool
-    let help: String
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Text(lit ? name : name + " OFF").font(.system(size: 10, weight: .bold)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.8)
-                .frame(width: 80, height: 28)
-                .background(lit ? K.accent.opacity(0.9) : Color(white: 0.20), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(lit ? Color.white : Color(white: 0.45))
-        }.buttonStyle(.plain).pressHover().help(help)
-    }
-}
-
-/// an old hardware meter: square LEDs in two columns, lit from the bottom; the top ones amber and red; unlit ones glass-dark
-struct SegmentMeter: View {
-    let v: Double                       // 0 ... 1
-    var count = 16
-    static func colour(_ i: Int, _ n: Int) -> Color {
-        let f = Double(i + 1) / Double(n)
-        if f > 0.875 { return K.hot }
-        if f > 0.625 { return K.accent }
-        return K.meterBar
-    }
-    var body: some View {
-        GeometryReader { g in
-            let gap: CGFloat = 3
-            let side = max(4, (g.size.height - 10 - gap * CGFloat(count - 1)) / CGFloat(count))
-            let lit = Int((v * Double(count)).rounded(.up))
-            HStack(spacing: gap) {
-                ForEach(0..<2, id: \.self) { _ in
-                    VStack(spacing: gap) {
-                        ForEach(Array((0..<count).reversed()), id: \.self) { i in
-                            Led(on: i < lit, colour: SegmentMeter.colour(i, count), side: side)
-                        }
-                    }
-                }
-            }
-            .padding(5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.55)))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.07), lineWidth: 1))
-        }.frame(width: 2 * 10 + 3 + 10)
-        .animation(.easeOut(duration: 0.08), value: v)
-    }
-}
-
-struct Led: View {
-    let on: Bool
-    let colour: Color
-    let side: CGFloat
-    var body: some View {
-        RoundedRectangle(cornerRadius: 1.5)
-            .fill(on ? colour : colour.opacity(0.10))
-            .overlay(RoundedRectangle(cornerRadius: 1.5).fill(LinearGradient(colors: [Color.white.opacity(on ? 0.45 : 0.06), .clear], startPoint: .top, endPoint: .center)))
-            .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.black.opacity(0.5), lineWidth: 0.5))
-            .frame(width: min(side, 10), height: side)
-            .shadow(color: on ? colour.opacity(0.85) : .clear, radius: on ? 3 : 0)
-    }
-}
+// MARK: the light popup (v21-v27) and its parts (LightButton, SegmentMeter, Led) moved to MANTRA_MANIFEST kits/e16-badge
+// (E16Kit.swift, v43, 14.12.2026): the same panel opens from the E16 badge of every app.
