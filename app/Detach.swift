@@ -158,7 +158,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         w.appearance = NSAppearance(named: .darkAqua)
         w.backgroundColor = SkinStore.shared.skin.windowNSColor
         NotificationCenter.default.addObserver(forName: .skinChanged, object: nil, queue: .main) { [weak w] _ in w?.backgroundColor = SkinStore.shared.skin.windowNSColor }
-        w.contentMinSize = NSSize(width: 520, height: 420)
+        w.contentMinSize = Shell.minContent
         w.isReleasedWhenClosed = false
         w.collectionBehavior.insert(.fullScreenAuxiliary)
         w.delegate = self
@@ -168,6 +168,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         // coordinates, and puts it back exactly whenever a screen still shows it.
         if let f = Shell.savedFrame() { w.setFrame(f, display: false) }
         w.setFrameAutosaveName(Shell.frameName)
+        Shell.sanitize(w)
         window = w
         return w
     }
@@ -227,10 +228,29 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     func willQuit() { if detached, let w = window { w.saveFrame(usingName: Shell.frameName); Shell.keepFrame(w) } }
     // v31: the window's frame kept by AAM (preference windowFrame), restored only if it lies on a screen that is there now
     static func keepFrame(_ w: NSWindow) { UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: "windowFrame") }
+    /// v39: never smaller than this (the header, a pinned second row and two whole strips); the bug of v38 was a 361x299 window
+    static let minContent = NSSize(width: 520, height: 440)
+    /// a window whose frame is too small, or that no screen shows, opens at a good default size on a screen (all strips if they fit)
+    static func sanitize(_ w: NSWindow) {
+        w.contentMinSize = minContent
+        let screens = NSScreen.screens
+        let shown = screens.first { s in let i = s.visibleFrame.intersection(w.frame); return i.width >= 200 && i.height >= 120 }
+        let small = w.contentRect(forFrameRect: w.frame).width < minContent.width || w.contentRect(forFrameRect: w.frame).height < minContent.height
+        let scr = shown ?? NSScreen.main ?? screens.first
+        guard let scr = scr, small || shown == nil || !scr.visibleFrame.contains(NSPoint(x: w.frame.minX + 40, y: w.frame.maxY - 10)) else { return }
+        let vf = scr.visibleFrame
+        let strips = max(Mixer.shared.strips.count, 4)
+        let cw = min(vf.width - 40, max(minContent.width, CGFloat(10 + 112 + 19 + strips * 118 + 10)))
+        let ch = min(vf.height - 40, 640)
+        var f = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: cw, height: max(ch, minContent.height)))
+        f.origin = NSPoint(x: vf.midX - f.width / 2, y: vf.midY - f.height / 2)
+        w.setFrame(f, display: false)
+        keepFrame(w)
+    }
     static func savedFrame() -> NSRect? {
         guard let t = UserDefaults.standard.string(forKey: "windowFrame") else { return nil }
         let f = NSRectFromString(t)
-        guard f.width >= 300, f.height >= 300 else { return nil }
+        guard f.width >= minContent.width, f.height >= minContent.height else { return nil }
         let title = NSRect(x: f.minX, y: f.maxY - 30, width: f.width, height: 30)         // the title bar must be reachable
         return NSScreen.screens.contains { $0.frame.intersects(title) } ? f : nil
     }

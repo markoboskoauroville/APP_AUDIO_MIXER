@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 38
+let VERSION = 39
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -323,21 +323,24 @@ struct Root: View {
             if !m.rivalConflict.isEmpty { Text(m.rivalConflict).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
             // v21: MASTER first on the left, then a wider gap and a hairline, then the apps (they scroll, MASTER stays)
-            HStack(spacing: 0) {
-                MasterStrip().padding(.leading, 10).padding(.vertical, 10)
-                Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
-                if m.strips.isEmpty {
-                    Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 6) {
-                            ForEach(m.strips) { s in StripView(s: s) }
-                        }.padding(.vertical, 10).padding(.trailing, 10)
+            // v39: the header above stays pinned; only this area scrolls (down when the window is low, sideways for the apps)
+            ScrollView(.vertical) {
+                HStack(spacing: 0) {
+                    MasterStrip().padding(.leading, 10).padding(.vertical, 10)
+                    Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
+                    if m.strips.isEmpty {
+                        Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 6) {
+                                ForEach(m.strips) { s in StripView(s: s) }
+                            }.padding(.vertical, 10).padding(.trailing, 10)
+                        }
                     }
-                }
-            }
+                }.frame(minHeight: 340)
+            }.frame(maxHeight: .infinity)
         }
-        .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
+        .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 300, alignment: .top)
     }
 }
 
