@@ -58,6 +58,28 @@ enum E16Owner {
     static func post() { DistributedNotificationCenter.default().postNotificationName(changed, object: nil, userInfo: nil, deliverImmediately: true) }
 }
 
+/// THE TAG (Marko, 14.12.2026: "on my E16, I should see who is taking the E16 ... in the first row ... at the right corner
+/// what app is using, maybe an abbreviation, three letters"). The holder writes its three letters at the right end of the
+/// screen's first row: the 16-character TITLE of Remote Mode's LABELS message (the only text line the protocol gives
+/// besides the 16 four-letter knob labels). One tag per app, unique: add a new app here.
+enum E16Tag {
+    static let tags: [String: String] = [
+        "Application Audio Mixer (Mantra)": "AAM",
+        "Ableton Live Assistant (Mantra)": "ALA",
+        "LightShow Light Playground (Mantra)": "LSP",
+        "E16 Ableton Remote (Mantra)": "EAR",
+        "DJ Mantra Ableton Remote for OXI E16 (Mantra)": "EAR",
+        "E16 for DaVinci Resolve (Mantra)": "EDR",
+        "MIDI Tools (Mantra)": "MTL",
+    ]
+    static func tag(_ app: String) -> String { tags[app] ?? String(E16Badge.short(app).uppercased().prefix(3)) }
+    /// the 16-character title with the holder's tag in the right corner: 12 characters of the app's own title, a space, TAG
+    static func title(_ text: String, app: String) -> String {
+        let t = String(text.uppercased().prefix(12))
+        return t + String(repeating: " ", count: 13 - t.count) + tag(app)
+    }
+}
+
 /// The E16's lights, the same in every app (the file), applied by the holder.
 final class E16Light: ObservableObject {
     static let shared = E16Light()

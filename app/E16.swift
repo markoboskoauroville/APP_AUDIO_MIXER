@@ -122,7 +122,7 @@ final class E16Link: ObservableObject {
             labels.append(String(s.name.replacingOccurrences(of: " ", with: "").prefix(4)))
             rings.append(ring(s.mute ? grey : m.rgb7(s.id), Double(Fader.pos(s.db))))
         }
-        return Look(name: "mixer", title: "AUDIO MIXER", labels: labels, rings: rings)
+        return Look(name: "mixer", title: E16Tag.title("AUDIO MIXER", app: APP_NAME), labels: labels, rings: rings)   // v44: AAM in the right corner
     }
     /// what the E16 shows (for GET /e16): the last look sent, or the one it would get
     var shown: Look { last ?? look() }
