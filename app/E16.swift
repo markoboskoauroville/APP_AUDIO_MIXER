@@ -354,7 +354,7 @@ struct E16Brightness: View {
                 }
             }
         }
-        .padding(14).frame(width: 200).background(K.bg).foregroundStyle(.white).tint(K.accent).preferredColorScheme(.dark)
+        .padding(14).frame(width: 200).background(K.bg).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
     }
 }
 

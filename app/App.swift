@@ -10,8 +10,10 @@ let VERSION = 33
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
-    static let bg = Color(red: 0.10, green: 0.105, blue: 0.115), strip = Color(red: 0.155, green: 0.16, blue: 0.175)
-    static let well = Color(red: 0.06, green: 0.065, blue: 0.07), line = Color.white.opacity(0.08), dim = Color.white.opacity(0.55)
+    static let bg = Color.black                                       // v33: pure black (Workers (Mantra) look)
+    static let strip = Color(red: 0.105, green: 0.094, blue: 0.083)   // very dark warm grey cards
+    static let well = Color(red: 0.035, green: 0.031, blue: 0.027), line = Color(red: 1, green: 0.85, blue: 0.7).opacity(0.10), dim = Color(red: 0.96, green: 0.90, blue: 0.82).opacity(0.55)
+    static let ink = Color(red: 0.96, green: 0.92, blue: 0.86)        // warm off-white text
     /// the strip colours as numbers: the window and the E16's rings use the same ones
     static let rgb: [(Double, Double, Double)] = [(1.00, 0.54, 0.24), (0.96, 0.69, 0.25), (0.93, 0.40, 0.22), (0.98, 0.80, 0.40), (0.80, 0.50, 0.30), (1.00, 0.68, 0.52)]   // v33: warm palette, no blue (#FF8A3D, #F5B041 and kin)
     static let accent = Color(red: 1.0, green: 0.54, blue: 0.24)
@@ -176,7 +178,7 @@ struct StripView: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
         }
-        .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.vertical, 10).frame(width: 86).background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
     }
 }
@@ -191,7 +193,7 @@ struct Root: View {
         HStack(spacing: 0) {
             main
             if inWindow && m.drawerOpen { Divider(); Drawer() }
-        }.background(K.bg).foregroundStyle(.white).tint(K.accent).preferredColorScheme(.dark)
+        }.background(K.bg).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
         .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelUnit?.id) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelStrip?.fx.count) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
@@ -203,7 +205,7 @@ struct Root: View {
             Button { m.resetAll() } label: {
                 Text("RESET").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
                     .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
-            }.buttonStyle(.plain).pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
+            }.buttonStyle(.plain).focusEffectDisabled().pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
                 .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
@@ -279,7 +281,7 @@ struct Root: View {
                 }
             }
         }
-        .background(K.bg).foregroundStyle(.white).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
+        .background(K.bg).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
     }
 }
 
@@ -367,7 +369,7 @@ struct MasterStrip: View {
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
         }
         .padding(.vertical, 10).frame(width: 86)
-        .background(K.strip, in: RoundedRectangle(cornerRadius: 6))
+        .background(K.strip, in: RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(K.line, lineWidth: 1))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(tint.opacity(0.35), lineWidth: 1))
     }
 }

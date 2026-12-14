@@ -153,7 +153,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.appearance = NSAppearance(named: .darkAqua)
-        w.backgroundColor = NSColor(srgbRed: 0.10, green: 0.105, blue: 0.115, alpha: 1)
+        w.backgroundColor = NSColor.black
         w.contentMinSize = NSSize(width: 520, height: 420)
         w.isReleasedWhenClosed = false
         w.collectionBehavior.insert(.fullScreenAuxiliary)
