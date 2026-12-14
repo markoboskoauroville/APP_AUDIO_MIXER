@@ -221,7 +221,20 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     func windowShouldClose(_ s: NSWindow) -> Bool { attach(showPanel: false); return false }   // red circle = back to the menu bar
     func windowDidBecomeKey(_ n: Notification) { enforceOneTitle() }
     func windowDidResignKey(_ n: Notification) { enforceOneTitle() }
-    func windowDidResize(_ n: Notification) { enforceOneTitle() }
+    func windowDidResize(_ n: Notification) {
+        enforceOneTitle()
+        // v39: the window is never smaller than the minimum, whoever resizes it (a restored frame, Accessibility, a snap tool)
+        guard let w = n.object as? NSWindow, w === window else { return }
+        let c = w.contentRect(forFrameRect: w.frame).size
+        guard c.width < Shell.minContent.width - 0.5 || c.height < Shell.minContent.height - 0.5 else { return }
+        var f = w.frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: max(c.width, Shell.minContent.width), height: max(c.height, Shell.minContent.height))))
+        f.origin = NSPoint(x: w.frame.minX, y: w.frame.maxY - f.height)
+        DispatchQueue.main.async { w.setFrame(f, display: true) }
+    }
+    func windowWillResize(_ w: NSWindow, to size: NSSize) -> NSSize {
+        let m = w.frameRect(forContentRect: NSRect(origin: .zero, size: Shell.minContent)).size
+        return NSSize(width: max(size.width, m.width), height: max(size.height, m.height))
+    }
     func windowDidEnterFullScreen(_ n: Notification) { enforceOneTitle() }
     func windowDidExitFullScreen(_ n: Notification) { enforceOneTitle() }
 
