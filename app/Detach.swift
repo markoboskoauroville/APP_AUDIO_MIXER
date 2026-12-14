@@ -221,8 +221,8 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     func windowShouldClose(_ s: NSWindow) -> Bool { attach(showPanel: false); return false }   // red circle = back to the menu bar
     func windowDidBecomeKey(_ n: Notification) { enforceOneTitle() }
     func windowDidResignKey(_ n: Notification) { enforceOneTitle() }
-    func windowDidResize(_ n: Notification) {
-        enforceOneTitle()
+    func windowDidResize(_ n: Notification) { enforceOneTitle(); enforceMinSize(n) }
+    func enforceMinSize(_ n: Notification) {
         // v39: the window is never smaller than the minimum, whoever resizes it (a restored frame, Accessibility, a snap tool)
         guard let w = n.object as? NSWindow, w === window else { return }
         let c = w.contentRect(forFrameRect: w.frame).size
