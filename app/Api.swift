@@ -110,6 +110,7 @@ final class Api {
                          "GET /apps": "every strip: name, db, mute, meter, ducked",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (off) ... +6",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
+                         "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
                          "POST /fx": "{app, add?: effect name} or {app, index, do: open|bypass|remove}  the rack of one app",
@@ -210,6 +211,9 @@ final class Api {
             m.duck(db: (r.body["db"] as? NSNumber)?.floatValue, exceptPids: pids, exceptNames: r.body["except"] as? [String] ?? [],
                    seconds: (r.body["seconds"] as? NSNumber)?.doubleValue ?? 90)
             return json(["ok": true, "duck_db": Double(m.duckDb), "ducked": m.strips.filter { m.ducked($0) }.map { $0.name }])
+        case ("POST", "/reset"):
+            let n = m.resetAll()
+            return json(["ok": true, "reset": m.strips.count, "changed": n, "apps": m.strips.map(strip)])
         case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
         case ("GET", "/effects"): return json(["effects": Mixer.fxList.map { ["name": $0.name, "maker": $0.manufacturerName] }])
         case ("POST", "/fx"):

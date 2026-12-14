@@ -123,6 +123,19 @@ final class Mixer: ObservableObject {
         if let m = mute { s.mute = m }
         apply()
     }
+    /// v32 (Marko, 14.12.2026: "the upper left button should have reset ... all faders come to their default values, basically not
+    /// gaining and not reducing"): every app strip to unity, 0 dB, and un-muted (mute = channel off, so unity means on). MASTER (the
+    /// Mac's own volume), the duck, outputs, colours and racks are not touched. Returns how many strips were not at unity before.
+    @discardableResult func resetAll() -> Int {
+        var changed = 0
+        for s in strips {
+            stopGlide(s)
+            if s.db != 0 || s.mute { changed += 1 }
+            s.db = 0; s.mute = false; saveLater("db." + s.id, 0)
+        }
+        apply()
+        return changed
+    }
     // v26: a fader is saved once, half a second after it stopped moving (v25 wrote UserDefaults on every frame of a glide)
     private static var saves: [String: (Float, DispatchWorkItem)] = [:]
     func saveLater(_ key: String, _ v: Float) {

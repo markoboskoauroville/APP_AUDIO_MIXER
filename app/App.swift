@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 31
+let VERSION = 32
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -198,6 +198,12 @@ struct Root: View {
     // the header in four groups (v18), each laid out at its full width
     var title: some View {
         HStack(spacing: 12) {
+            // v32: RESET, the first button at the upper left
+            Button { m.resetAll() } label: {
+                Text("RESET").font(.system(size: 11, weight: .bold)).foregroundStyle(.orange)
+                    .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain).pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
+                .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
                 if !inWindow { Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(K.dim) }
