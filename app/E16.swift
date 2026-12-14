@@ -94,7 +94,8 @@ final class E16Link: ObservableObject {
         if on { connect() }
     }
     func connect() {
-        guard on, port == nil, !connecting else { return }
+        guard on, port == nil, !connecting, yieldedTo == nil else { return }
+        if let other = E16Link.otherOwner() { yieldedTo = other; state = "given to " + other; return }
         connecting = true
         DispatchQueue.global().async {
             let p = E16Port()
@@ -105,6 +106,7 @@ final class E16Link: ObservableObject {
             DispatchQueue.main.async {
                 self.connecting = false
                 guard self.on else { p?.exitRemote(); return }
+                guard self.yieldedTo == nil else { return }                                  // taken meanwhile: no EXIT
                 self.port = p; self.last = nil; self.screenSent = nil
                 self.state = p == nil ? "E16 not found" : "connected"
             }
@@ -139,8 +141,34 @@ final class E16Link: ObservableObject {
     }
     /// what the E16 shows (for GET /e16): the last look sent, or the one it would get
     var shown: Look { last ?? look() }
+    /// v42 (14.12.2026): the E16 has ONE owner. Ableton Live Assistant's E16 MODES (helpers/e16_modes.py) writes
+    /// ~/.config/mantra-e16-owner.json while it holds the E16 (MIXING for Live); AAM then lets go without a word to the
+    /// device (no EXIT: the other app holds Remote Mode), ignores the knobs, and takes the E16 again within 3 s when the
+    /// file is gone or its pid is dead. Marko, 14.12.2026: "When I press Mixing on my E16 ... I'm controlling my mixer".
+    static let ownerFile = NSHomeDirectory() + "/.config/mantra-e16-owner.json"
+    private(set) var yieldedTo: String?
+    static func otherOwner() -> String? {
+        guard let d = FileManager.default.contents(atPath: ownerFile),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let pid = (j["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid(), kill(pid, 0) == 0 else { return nil }
+        return (j["owner"] as? String ?? "another app") + " " + (j["mode"] as? String ?? "")
+    }
     private func tick() {
         ticks += 1
+        if ticks % 12 == 0 {
+            let other = E16Link.otherOwner()
+            if other != yieldedTo {
+                yieldedTo = other
+                if let other {
+                    port?.onMessage = nil; port = nil; last = nil; screenSent = nil; state = "given to " + other   // the old port hears nothing more
+                    NSLog("AAM E16 yield: held by %@", other)
+                } else {
+                    state = ""; NSLog("AAM E16 yield over: the E16 comes back")
+                    if on { connect() }
+                }
+            }
+        }
+        if yieldedTo != nil { return }
         if on, port == nil, ticks % 75 == 0 { connect() }                                    // plugged in later: found within 3 s
         guard let port else { return }
         if ticks % 75 == 0, E16Port.endpoint(destinations: true, port: 1) == nil {           // unplugged
@@ -166,7 +194,7 @@ final class E16Link: ObservableObject {
     func inject(_ b: [UInt8]) { heard(b) }
     private func heard(_ b: [UInt8]) {
         E16Link.rawLog.append((CACurrentMediaTime(), b)); if E16Link.rawLog.count > 400 { E16Link.rawLog.removeFirst(E16Link.rawLog.count - 400) }
-        guard on, b.count >= 3 else { return }
+        guard on, yieldedTo == nil, b.count >= 3 else { return }
         let m = Mixer.shared
         let kind = b[0] & 0xF0
         if kind == 0xB0, (1...16).contains(Int(b[1])) {                                     // a turn, relative
