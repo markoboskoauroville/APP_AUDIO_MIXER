@@ -116,7 +116,7 @@ struct ColourPicker: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 3).fill(E16Palette.color(now)).frame(width: 14, height: 14)
-                Text(name.uppercased()).font(K.cond(15)).tracking(1).lineLimit(1)
+                Text(name.uppercased()).font(K.cond(15)).tracking(0.5).lineLimit(1)
                 Spacer(minLength: 8)
                 Text("E16 colours").font(.system(size: 10)).foregroundStyle(K.dim)
             }

@@ -44,8 +44,8 @@ struct Skin {
     let knob: SkinKnobStyle, meter: SkinMeterStyle, pointerDot: Bool, arcWidth: CGFloat
     /// the honeycomb's hairline tone: a light tone of the BACKGROUND's hue, never the accent (kits/honeycomb, on every skin)
     let honeycombTint: Color
-    // type: one scale factor (DIN Condensed is small for its point size), the labels' and the values' design
-    enum Face { case dinCondensed, sans, sansLight, mono }
+    // type: one scale factor (the faces differ in apparent size), the labels' and the values' design
+    enum Face { case rounded, sans, sansLight, mono }       // v2 14.12.2026: no condensed face any more (titles: proportional, a little chubby)
     let labelFace: Face, valueFace: Face
     /// the strip colours (also what the E16's rings show for an app nobody coloured)
     let strips: [(Double, Double, Double)]
@@ -60,13 +60,13 @@ struct Skin {
 
     func font(_ size: CGFloat, _ face: Face) -> Font {
         switch face {
-        case .dinCondensed: return .custom("DIN Condensed", size: size)
+        case .rounded: return .system(size: size * 0.86, weight: .semibold, design: .rounded)
         case .sans: return .system(size: size * 0.80, weight: .semibold)
         case .sansLight: return .system(size: size * 0.78, weight: .light)
         case .mono: return .system(size: size * 0.76, weight: .bold, design: .monospaced)
         }
     }
-    /// titles, labels, names, in "DIN Condensed points" (other faces are scaled to match)
+    /// titles, labels, names, in title points (each face is scaled to match)
     func label(_ size: CGFloat) -> Font { font(size, labelFace) }
     /// numbers and readouts (HEAVEN: dot-matrix style monospaced)
     func value(_ size: CGFloat) -> Font { font(size, valueFace) }
@@ -79,7 +79,7 @@ struct Skin {
         glowColor: skinHex(0xf73c69), glowOpacity: 0.20,
         capTop: skinHex(0x4a4c51), capBottom: skinHex(0x242528), capMark: .white.opacity(0.92), capLight: false,
         knob: .arc, meter: .bars, pointerDot: false, arcWidth: 2.5, honeycombTint: skinHex(0xe4e6ee),
-        labelFace: .dinCondensed, valueFace: .dinCondensed,
+        labelFace: .rounded, valueFace: .rounded,
         strips: [(0.969, 0.235, 0.412), (0.94, 0.45, 0.40), (0.86, 0.36, 0.52), (0.62, 0.63, 0.66), (0.80, 0.30, 0.34), (0.92, 0.60, 0.52)],
         masterRGB: (0.91, 0.91, 0.92))
 
@@ -91,7 +91,7 @@ struct Skin {
         glowColor: skinHex(0xe8222b), glowOpacity: 0.06,
         capTop: skinHex(0xf3f1ec), capBottom: skinHex(0xb8b6b0), capMark: skinHex(0xe8222b), capLight: true,
         knob: .ledRing, meter: .dots, pointerDot: true, arcWidth: 2.5, honeycombTint: skinHex(0xf0eeea),
-        labelFace: .sans, valueFace: .sans,
+        labelFace: .rounded, valueFace: .sans,
         strips: [(0.91, 0.13, 0.17), (0.82, 0.68, 0.33), (0.93, 0.92, 0.90), (0.75, 0.20, 0.22), (0.55, 0.55, 0.57), (0.96, 0.40, 0.36)],
         masterRGB: (0.82, 0.68, 0.33))
 
@@ -103,7 +103,7 @@ struct Skin {
         glowColor: skinHex(0xff3b30), glowOpacity: 0.30,
         capTop: skinHex(0x3a3637), capBottom: skinHex(0x121011), capMark: .white.opacity(0.92), capLight: false,
         knob: .arc, meter: .dots, pointerDot: false, arcWidth: 3.2, honeycombTint: skinHex(0xf0d2cc),
-        labelFace: .sans, valueFace: .mono,
+        labelFace: .rounded, valueFace: .mono,
         strips: [(1.0, 0.29, 0.24), (1.0, 0.52, 0.40), (0.85, 0.22, 0.22), (0.70, 0.56, 0.54), (0.96, 0.36, 0.30), (1.0, 0.66, 0.55)],
         masterRGB: (0.91, 0.88, 0.87))
 
@@ -115,7 +115,7 @@ struct Skin {
         glowColor: skinHex(0xe8a07a), glowOpacity: 0.09,
         capTop: skinHex(0x3b3b3f), capBottom: skinHex(0x151517), capMark: .white.opacity(0.95), capLight: false,
         knob: .arc, meter: .bars, pointerDot: true, arcWidth: 2.5, honeycombTint: skinHex(0xeee8e2),
-        labelFace: .sansLight, valueFace: .sansLight,
+        labelFace: .rounded, valueFace: .sansLight,
         strips: [(0.91, 0.63, 0.48), (0.80, 0.48, 0.34), (0.95, 0.76, 0.64), (0.62, 0.62, 0.65), (0.72, 0.40, 0.30), (0.86, 0.70, 0.58)],
         masterRGB: (0.89, 0.88, 0.87))
 

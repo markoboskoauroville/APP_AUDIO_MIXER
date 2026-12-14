@@ -213,12 +213,12 @@ struct StripView: View {
                 MeterPair(lv: s.levels).padding(.vertical, 17)
                 Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66)
             }.frame(maxHeight: .infinity)
-            Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(2).foregroundStyle(K.accent)
+            Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(0.5).foregroundStyle(K.accent)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
             // a click greys it out and the channel is silent; a click again brings it back.
             // v21: a right click on the name tile chooses the channel's colour (the E16's colours), kept for this app
             Button { m.set(s, mute: !s.mute) } label: {
-                Text(s.name.uppercased()).font(K.cond(14)).tracking(0.6).lineLimit(2).multilineTextAlignment(.center)
+                Text(s.name.uppercased()).font(K.cond(14)).tracking(0.5).lineLimit(2).multilineTextAlignment(.center)
                     .frame(width: 74, height: 34)
                     .background(s.mute ? Color(white: 0.20) : tint.opacity(0.90), in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(s.mute ? Color(white: 0.45) : E16Palette.ink(tile))
@@ -253,27 +253,27 @@ struct Root: View {
         HStack(spacing: 12) {
             // v32: RESET, the first button at the upper left
             Button { m.resetAll() } label: {
-                Text("RESET").font(K.cond(15)).tracking(3).foregroundStyle(K.accent)
+                Text("RESET").font(K.cond(15)).tracking(0.5).foregroundStyle(K.accent)
                     .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
                 .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
                 if !inWindow { Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(K.dim) }
-                Text("- - -").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(2)
-                Text(Shell.title).font(K.cond(26)).tracking(12)
-                Text("- - -").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(2)
+                Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
+                Text(Shell.title).font(K.cond(26)).tracking(0.5)
+                Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
                 Text("v\(VERSION)").font(K.cond(13)).foregroundStyle(K.dim)
             }
             .padding(.horizontal, 4).padding(.vertical, 3)
             .overlay(DragOut(tip: inWindow ? "\(APP_NAME). Drag to move the window." : "\(APP_NAME). Drag away from the menu bar to detach."))
-            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(K.val(15)).tracking(2).foregroundStyle(K.accent2) }
+            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(K.val(15)).tracking(0.5).foregroundStyle(K.accent2) }
         }.fixedSize()
     }
     var levels: some View {
         HStack(spacing: 12) {
             KnobArc(frac: Double(m.duckDepth + 60) / 57)
-            Text("D U C K   D E P T H").font(K.cond(12)).tracking(3).foregroundStyle(K.dim)
+            Text("DUCK DEPTH").font(K.cond(12)).tracking(0.5).foregroundStyle(K.dim)
             Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
                 Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
             }
@@ -382,7 +382,7 @@ struct E16Button: View {
     var body: some View {
         Button { bright.toggle() } label: {
             // v27b (Marko, 13.12.2026: "just make it the same as before, same look"): the v26 badge, word only
-            Text("E16").font(K.cond(14)).tracking(2).frame(width: 38, height: 20)
+            Text("E16").font(K.cond(14)).tracking(0.5).frame(width: 38, height: 20)
                 .background(e.connected ? K.accent : Color(white: 0.40), in: RoundedRectangle(cornerRadius: 4))
                 .foregroundStyle(.black)
         }.buttonStyle(.plain)
@@ -407,7 +407,7 @@ struct MasterStrip: View {
                 .frame(width: 70, height: 20).background(m.strips.contains { $0.clip } ? K.clipRed.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
             Text(ms.device.isEmpty ? "no output" : ms.device).font(.system(size: 9, weight: .medium)).lineLimit(1).foregroundStyle(K.dim)
                 .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
-            Text("S Y S T E M").font(K.cond(11)).tracking(2).foregroundStyle(K.dim).frame(width: 70, height: 16)
+            Text("SYSTEM").font(K.cond(11)).tracking(0.5).foregroundStyle(K.dim).frame(width: 70, height: 16)
                 .background(K.well.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
             HStack(spacing: 5) {
                 MeterPair(lv: ms.levels).padding(.vertical, 17)
@@ -420,7 +420,7 @@ struct MasterStrip: View {
                 .lineLimit(2).multilineTextAlignment(.center).frame(width: 78, height: 24).minimumScaleFactor(0.7)
                 .help(ms.warning.isEmpty ? "" : "Another app moved the Mac's volume while MASTER was moving; MASTER kept its own value. The volume keys, Control Centre, or MIDI to Key Stroke listening to the E16's knob 1.")
             Button { ms.set(mute: !ms.mute) } label: {
-                Text("MASTER").font(K.cond(14)).tracking(3)
+                Text("MASTER").font(K.cond(14)).tracking(0.5)
                     .frame(width: 74, height: 34)
                     .background(ms.mute ? Color(white: 0.20) : tint.opacity(0.90), in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(ms.mute ? Color(white: 0.45) : E16Palette.ink(tile))
