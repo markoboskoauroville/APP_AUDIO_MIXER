@@ -35,6 +35,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         it.button?.image = Shell.menuIcon()
         it.button?.toolTip = Shell.title
         it.button?.target = self; it.button?.action = #selector(click)
+        it.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item = it
         pop.behavior = .transient
         pop.delegate = self
@@ -77,10 +78,33 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     }
 
     @objc func click() {
+        // v32 (Marko, 14.12.2026: "right-mouse-button on the icon on a menu bar, open all the available output devices"): a right
+        // click (or Control-click) lists every output device; the tick is the Mac's default output, the same one the header menu sets
+        if let e = NSApp.currentEvent, e.type == .rightMouseUp || (e.type == .leftMouseUp && e.modifierFlags.contains(.control)) { showOutputMenu(); return }
         // v19: after the status item's own mouse tracking, else a minimized window stayed in the Dock (seen on v18)
         if detached { DispatchQueue.main.async { self.showWindow() }; return }
         guard let b = item?.button else { return }
         if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+    }
+
+    /// the menu is built fresh from CoreAudio each time it opens; a device unplugged meanwhile makes setDefault fail, nothing else
+    func showOutputMenu() {
+        guard let it = item else { return }
+        let m = Mixer.shared; m.refreshOuts()
+        let menu = NSMenu();
+        let head = NSMenuItem(title: "Output device", action: nil, keyEquivalent: ""); head.isEnabled = false; menu.addItem(head)
+        for d in m.outs {
+            let mi = NSMenuItem(title: d.name, action: #selector(pickOutput(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = d.uid; mi.state = d.uid == m.defaultOut ? .on : .off
+            menu.addItem(mi)
+        }
+        if m.outs.isEmpty { let n = NSMenuItem(title: "No output device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
+        it.menu = menu; it.button?.performClick(nil); it.menu = nil      // menu only for this click, so the left click stays as it was
+    }
+    @objc func pickOutput(_ s: NSMenuItem) {
+        let m = Mixer.shared; m.refreshOuts()
+        guard let uid = s.representedObject as? String, let d = m.outs.first(where: { $0.uid == uid }) else { return }   // unplugged since the menu opened
+        m.setDefaultOut(d)
     }
 
     private func setDetached(_ on: Bool) { detached = on; UserDefaults.standard.set(on, forKey: "detached") }
