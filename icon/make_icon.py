@@ -8,7 +8,7 @@ usage: python3 icon/make_icon.py"""
 import os, math
 from PIL import Image, ImageDraw, ImageFilter
 
-ORANGE = (247, 60, 105, 255)           # v36: pink-red #f73c69 (the name ORANGE stayed); the tile is charcoal #1f2123 to #0f1014 with a soft pink-red glow at the foot
+ORANGE = (232, 160, 122, 255)           # v38: COPPER #e8a07a (Marko 14.12.2026: "AAM becomes red ... It should be copper")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # geometry on a 1024 canvas
@@ -38,7 +38,7 @@ def render(px: int) -> Image.Image:
         t = (y - y0) / max(1, y1 - y0)
         td.line([(0, y), (S, y)], fill=(int(31 + (15 - 31) * t), int(33 + (16 - 33) * t), int(35 + (20 - 35) * t), 255))
     glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([S * 0.15, S * 0.70, S * 0.85, S * 1.05], fill=(247, 60, 105, 90))
+    ImageDraw.Draw(glow).ellipse([S * 0.15, S * 0.70, S * 0.85, S * 1.05], fill=(232, 160, 122, 70))
     glow = glow.filter(ImageFilter.GaussianBlur(S * 0.07))
     tile = Image.alpha_composite(tile, glow)
     mask = Image.new("L", (S, S), 0)

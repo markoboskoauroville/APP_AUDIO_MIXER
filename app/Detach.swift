@@ -14,7 +14,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     static let title = "AAM"
     static let frameName = "AAM.window"
     static let windowID = "aam.window"
-    static let orange = NSColor(srgbRed: 0.969, green: 0.235, blue: 0.412, alpha: 1)   // v36: pink-red #f73c69 (the name stayed)
+    static let orange = NSColor(srgbRed: 0.910, green: 0.627, blue: 0.478, alpha: 1)   // v38: COPPER #e8a07a (Marko 14.12.2026: "It should be copper")
 
     @Published private(set) var detached: Bool
     @Published private(set) var onTop: Bool
