@@ -1,13 +1,13 @@
 // Skins.swift: the shared SKIN kit of every Mantra audio app (MANTRA_MANIFEST modules/audio-design-language.md, "SKINS" and
 // "The SKIN button", Marko 14.12.2026: "All these images pasted become options for different skins. Make in each application
 // a skin button, which is going to be a dropdown menu, and I can just choose between these few looks.").
-// Copied UNCHANGED into the app's sources (like kits/mac-gear). Four skins: PLATES (default), FOUNDRY, HEAVEN, COPPER.
+// Copied UNCHANGED into the app's sources (like kits/mac-gear). Four skins in the dropdown order COPPER (default, Marko's favourite: "the copper wins"), PLATES, FOUNDRY, HEAVEN.
 // Our own drawing and names: never the makers' logos or product names.
 //
 // Use:
 //   SkinStore.shared.skin            the Skin in force (palette, fonts, knob and meter style)
-//   SkinButton()                     the SKIN dropdown for the top bar (live switch, remembered in UserDefaults "skin")
-//   SkinKnob(frac:, size:)           a knob: dark cap + arc (PLATES, HEAVEN, COPPER) or cream cap + ring of LED dots (FOUNDRY)
+//   SkinButton()                     the SKIN dropdown for the top bar (live switch, remembered in UserDefaults "skin", default COPPER)
+//   SkinKnob(frac:, size:)           a knob: dark cap + arc (COPPER, PLATES, HEAVEN) or cream cap + ring of LED dots (FOUNDRY)
 //   SkinMeter(v:, width:)            a vertical meter, v = 0...1: solid bars (PLATES, COPPER) or LED dots (FOUNDRY, HEAVEN)
 //   SkinBackdrop()                   the window background: gradient, glow, and the soft honeycomb on every skin (needs kits/honeycomb/Honeycomb.swift)
 //   Observe SkinStore.shared in the root view and put .id(SkinStore.shared.id) on its content: the whole window restyles live.
@@ -18,7 +18,7 @@ import AppKit
 extension Notification.Name { static let skinChanged = Notification.Name("mantra.skinChanged") }
 
 enum SkinID: String, CaseIterable, Identifiable {
-    case plates = "PLATES", foundry = "FOUNDRY", heaven = "HEAVEN", copper = "COPPER"
+    case copper = "COPPER", plates = "PLATES", foundry = "FOUNDRY", heaven = "HEAVEN"   // the dropdown order; COPPER is the default (Marko, 14.12.2026: "the copper wins")
     var id: String { rawValue }
 }
 enum SkinKnobStyle { case arc, ledRing }
@@ -124,7 +124,7 @@ struct Skin {
     }
 }
 
-/// the skin in force; remembered per app in UserDefaults "skin"; default PLATES
+/// the skin in force; remembered per app in UserDefaults "skin"; default COPPER (nothing saved = COPPER)
 final class SkinStore: ObservableObject {
     static let shared = SkinStore()
     static let key = "skin"
@@ -135,7 +135,7 @@ final class SkinStore: ObservableObject {
         }
     }
     var skin: Skin { Skin.of(id) }
-    init() { id = SkinID(rawValue: UserDefaults.standard.string(forKey: SkinStore.key) ?? "") ?? .plates }
+    init() { id = SkinID(rawValue: UserDefaults.standard.string(forKey: SkinStore.key) ?? "") ?? .copper }
 }
 
 /// the SKIN button, a standard button placed directly next to the TOP button (Marko, 14.12.2026): a dropdown of the four looks, the one in force ticked; the choice restyles the app live
@@ -156,7 +156,7 @@ struct SkinButton: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("Skin").accessibilityIdentifier("skin")
-        .help("Skin: \(store.id.rawValue). Choose PLATES, FOUNDRY, HEAVEN or COPPER")
+        .help("Skin: \(store.id.rawValue). Choose COPPER, PLATES, FOUNDRY or HEAVEN")
     }
 }
 
