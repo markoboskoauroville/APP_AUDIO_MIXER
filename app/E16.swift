@@ -335,7 +335,7 @@ struct E16Brightness: View {
                 Image(systemName: e.ledsMuted ? "lightbulb.slash" : (e.brightness < 0.35 ? "moon.fill" : "sun.max.fill")).font(.system(size: 11)).foregroundStyle(e.ledsMuted ? K.dim : K.accent)
                 Text("E16").font(.system(size: 12, weight: .semibold))
                 Spacer(minLength: 6)
-                Text(e.connected ? "connected" : "not found").font(.system(size: 9, weight: .medium)).foregroundStyle(e.connected ? .green : .orange)
+                Text(e.connected ? "connected" : "not found").font(.system(size: 9, weight: .medium)).foregroundStyle(e.connected ? K.accent : K.dim)
             }
             VStack(spacing: 6) {
                 Text(e.ledsMuted ? "dark" : "\(pct) %").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(e.ledsMuted ? K.dim : K.accent)
@@ -368,8 +368,8 @@ struct LightButton: View {
         Button(action: action) {
             Text(lit ? name : name + " OFF").font(.system(size: 10, weight: .bold)).tracking(0.5).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(width: 80, height: 28)
-                .background(lit ? K.accent.opacity(0.9) : Color(white: 0.28), in: RoundedRectangle(cornerRadius: 4))
-                .foregroundStyle(lit ? Color.white : Color(white: 0.55))
+                .background(lit ? K.accent.opacity(0.9) : Color(white: 0.20), in: RoundedRectangle(cornerRadius: 4))
+                .foregroundStyle(lit ? Color.white : Color(white: 0.45))
         }.buttonStyle(.plain).pressHover().help(help)
     }
 }
@@ -380,9 +380,9 @@ struct SegmentMeter: View {
     var count = 16
     static func colour(_ i: Int, _ n: Int) -> Color {
         let f = Double(i + 1) / Double(n)
-        if f > 0.875 { return Color(red: 1.0, green: 0.22, blue: 0.16) }
-        if f > 0.625 { return Color(red: 1.0, green: 0.68, blue: 0.10) }
-        return Color(red: 0.25, green: 0.95, blue: 0.38)
+        if f > 0.875 { return K.hot }
+        if f > 0.625 { return K.accent }
+        return K.meterBar
     }
     var body: some View {
         GeometryReader { g in

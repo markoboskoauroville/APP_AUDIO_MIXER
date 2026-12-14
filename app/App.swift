@@ -6,22 +6,33 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 35
+let VERSION = 36
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
-    // v35 (Marko, 14.12.2026): the LiquidSonics / Illusion design language (MANTRA_MANIFEST modules/audio-design-language.md):
-    // deep navy panels with soft gradients, bright blue accents. Audio apps are exempt from the warm palette.
-    static let bg = LinearGradient(colors: [Color(red: 0.075, green: 0.105, blue: 0.170), Color(red: 0.045, green: 0.062, blue: 0.105)], startPoint: .top, endPoint: .bottom)
-    static let strip = Color(red: 0.105, green: 0.140, blue: 0.220)
-    static let stripFill = LinearGradient(colors: [Color(red: 0.125, green: 0.165, blue: 0.255), Color(red: 0.085, green: 0.115, blue: 0.188)], startPoint: .top, endPoint: .bottom)
-    static let well = Color(red: 0.030, green: 0.045, blue: 0.085), line = Color(red: 0.45, green: 0.62, blue: 1).opacity(0.16), dim = Color(red: 0.62, green: 0.72, blue: 0.88).opacity(0.65)
-    static let ink = Color(red: 0.86, green: 0.91, blue: 0.98)
-    static let ledOff = Color(red: 0.10, green: 0.14, blue: 0.23)
-    /// the strip colours as numbers: the window and the E16's rings use the same ones. v35: Illusion's blues and teals, a few muted accents
-    static let rgb: [(Double, Double, Double)] = [(0.20, 0.55, 1.00), (0.22, 0.76, 0.84), (0.42, 0.48, 0.95), (0.30, 0.78, 0.62), (0.66, 0.52, 0.88), (0.86, 0.66, 0.44)]
-    static let accent = Color(red: 0.20, green: 0.55, blue: 1.0)
-    static let colours: [Color] = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+    // v36 (Marko, 14.12.2026): the looks come from the shared skin kit (Skins.swift, MANTRA_MANIFEST kits/audio-skins): PLATES (the
+    // default, "forget the blue this is a role model"), FOUNDRY, HEAVEN, COPPER. Everything here is read live from the skin in force.
+    static var sk: Skin { SkinStore.shared.skin }
+    static var bg: LinearGradient { sk.bg }
+    static var strip: Color { sk.panelTop }
+    static var stripFill: LinearGradient { sk.panelFill }
+    static var glow: RadialGradient { sk.glow }
+    static var well: Color { sk.well }
+    static var line: Color { sk.line }
+    static var dim: Color { sk.dim }
+    static var ink: Color { sk.ink }
+    static var ledOff: Color { sk.ledOff }
+    /// the strip colours as numbers: the window and the E16's rings use the same ones
+    static var rgb: [(Double, Double, Double)] { sk.strips }
+    static var accent: Color { sk.accent }
+    static var accent2: Color { sk.accent2 }
+    static var meterBar: Color { sk.meterBar }
+    static var hot: Color { sk.hot }
+    static var clipRed: Color { sk.clip }
+    static var colours: [Color] { rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) } }
+    /// titles, labels and names; numbers and readouts
+    static func cond(_ size: CGFloat) -> Font { sk.label(size) }
+    static func val(_ size: CGFloat) -> Font { sk.value(size) }
 }
 
 /// v26: a fader's value as the screen shows it, in a small object of its own: only the cap and the number watch it, so a
@@ -37,7 +48,15 @@ final class Levels: ObservableObject {
 }
 struct MeterPair: View {
     @ObservedObject var lv: Levels
-    var body: some View { HStack(spacing: 2) { Meter(v: lv.l); Meter(v: lv.r) } }
+    var body: some View {
+        // v36: the scale, the two bars, and a red clip light over them that lights at 0 dB
+        HStack(spacing: 2) { MeterScale(); Meter(v: lv.l); Meter(v: lv.r) }
+            .overlay(alignment: .top) {
+                let clip = max(lv.l, lv.r) >= 0.995
+                Circle().fill(clip ? K.clipRed : K.ledOff).frame(width: 6, height: 6)
+                    .shadow(color: clip ? K.clipRed.opacity(0.9) : .clear, radius: 4).offset(x: 9, y: -14)
+            }
+    }
 }
 /// a text that follows a Live value (the dB readout, MASTER's %)
 struct LiveText: View {
@@ -51,21 +70,22 @@ enum CapTrace {
     static func note() { times.append(CACurrentMediaTime()); if times.count > 2400 { times.removeFirst(400) } }
 }
 
-/// one meter column as LED dots (v35): green, amber from -12 dB, red from -3 dB; v = 0...1 over -60...0 dB
+/// one meter bar: the skin's own (solid bars or LED dots). v = 0...1 over -60...0 dB
 struct Meter: View {
     let v: Float
+    var body: some View { SkinMeter(v: v, width: 7) }
+}
+/// the printed dB scale of the meters: -60 ... 0 (the bar's own scale), in small condensed figures
+struct MeterScale: View {
+    static let marks: [Int] = [0, -12, -24, -36, -48, -60]
     var body: some View {
-        Canvas { ctx, size in
-            let n = 36, gap: CGFloat = 1.5
-            let h = (size.height - gap * CGFloat(n - 1)) / CGFloat(n)
-            for i in 0..<n {
-                let frac = Float(i) / Float(n)
-                let y = size.height - CGFloat(i + 1) * h - CGFloat(i) * gap
-                let lit = frac < v
-                let on: Color = frac >= 0.96 ? .red : (frac >= 0.80 ? Color(red: 1, green: 0.76, blue: 0.22) : Color(red: 0.30, green: 0.85, blue: 0.48))
-                ctx.fill(Path(roundedRect: CGRect(x: 0, y: y, width: size.width, height: max(1, h)), cornerRadius: 1.5), with: .color(lit ? on : K.ledOff))
+        GeometryReader { g in
+            ForEach(MeterScale.marks, id: \.self) { d in
+                Text("\(d)").font(K.val(9)).foregroundStyle(d == 0 ? K.accent : K.dim).fixedSize()
+                    .frame(width: 16, alignment: .trailing)
+                    .position(x: 8, y: g.size.height * CGFloat(Float(-d) / 60))
             }
-        }.frame(width: 7)
+        }.frame(width: 16)
     }
 }
 
@@ -127,7 +147,7 @@ struct Fader: View {
                     let strong = sc.strong == m
                     HStack(spacing: 2) {
                         Rectangle().fill(strong ? K.accent : K.dim.opacity(0.7)).frame(width: strong ? 8 : 5, height: 1)
-                        if let t = sc.label?(m) { Text(t).font(.system(size: 8, weight: strong ? .bold : .regular).monospacedDigit()).foregroundStyle(strong ? K.accent : K.dim).fixedSize() }
+                        if let t = sc.label?(m) { Text(t).font(K.val(strong ? 11 : 10)).foregroundStyle(strong ? K.accent : K.dim).fixedSize() }
                     }.offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - 5)
                 }
                 if let live {
@@ -155,16 +175,11 @@ struct Fader: View {
 func dbMark(_ v: Float) -> String { v <= -59.5 ? "-inf" : (v > 0 ? "+\(Int(v))" : "\(Int(v))") }
 func dbText(_ v: Float) -> String { v <= -59.5 ? "-inf dB" : String(format: "%+.1f dB", v) }
 
-/// the cap of a fader
+/// the cap of a fader: ONE line, in the middle, in the strip's colour (Marko, 14.12.2026: "two colors in one knob ... This color
+/// should be in the middle only"); the shared kit's SkinFaderCap
 struct FaderCapShape: View {
     let tint: Color
-    var body: some View {
-        RoundedRectangle(cornerRadius: 6).fill(LinearGradient(colors: [Color(red: 0.26, green: 0.31, blue: 0.42), Color(red: 0.11, green: 0.14, blue: 0.21)], startPoint: .top, endPoint: .bottom))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line.opacity(2), lineWidth: 1))
-            .overlay(Capsule().fill(Color.white.opacity(0.92)).frame(width: 20, height: 2))
-            .overlay(alignment: .bottom) { Capsule().fill(tint).frame(width: 20, height: 3).padding(.bottom, 4) }
-            .frame(width: 30, height: 34).shadow(color: .black.opacity(0.6), radius: 3, y: 2)
-    }
+    var body: some View { SkinFaderCap(tint: tint) }
 }
 /// v26: the cap that watches its Live value: the one view that redraws on every frame of a glide
 struct FaderCap: View {
@@ -189,8 +204,8 @@ struct StripView: View {
         VStack(spacing: 6) {
             Group { if let i = s.icon { Image(nsImage: i).resizable() } else { Image(systemName: "waveform").resizable().scaledToFit().padding(6) } }
                 .frame(width: 30, height: 30).opacity(s.sounding ? 1 : 0.4)
-            LiveText(live: s.live) { dbText($0) }.font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(s.clip ? Color.white : K.accent)
-                .frame(width: 70, height: 20).background(s.clip ? Color.red.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
+            LiveText(live: s.live) { dbText($0) }.font(K.val(15)).foregroundStyle(s.clip ? Color.white : K.accent)
+                .frame(width: 70, height: 20).background(s.clip ? K.clipRed.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
                 .help(s.clip ? "CLIP: this channel is above full scale; the limiter holds it" : "")
             StripOutMenu(s: s)
             RackView(s: s, tint: tint)
@@ -198,28 +213,29 @@ struct StripView: View {
                 MeterPair(lv: s.levels).padding(.vertical, 17)
                 Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66)
             }.frame(maxHeight: .infinity)
-            Text(m.ducked(s) ? "DUCKED" : " ").font(.system(size: 9, weight: .bold)).foregroundStyle(K.accent)
+            Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(2).foregroundStyle(K.accent)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
             // a click greys it out and the channel is silent; a click again brings it back.
             // v21: a right click on the name tile chooses the channel's colour (the E16's colours), kept for this app
             Button { m.set(s, mute: !s.mute) } label: {
-                Text(s.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).multilineTextAlignment(.center)
+                Text(s.name.uppercased()).font(K.cond(14)).tracking(0.6).lineLimit(2).multilineTextAlignment(.center)
                     .frame(width: 74, height: 34)
-                    .background(s.mute ? Color(white: 0.28) : tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(s.mute ? Color(white: 0.55) : E16Palette.ink(tile))
+                    .background(s.mute ? Color(white: 0.20) : tint.opacity(0.90), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(s.mute ? Color(white: 0.45) : E16Palette.ink(tile))
             }.buttonStyle(.plain).pressHover()
                 .overlay(RightClick { picking = true })
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
         }
-        .padding(.vertical, 10).frame(width: 112).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
-        .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow).padding(2) } }
+        .padding(.vertical, 10).frame(width: 112).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
+        .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2) } }
     }
 }
 
 /// The one mixer view (v17): the same Root is the panel under the menu-bar icon (inWindow false) and the detached window
 /// (inWindow true, with the plugin drawer). Never a second copy.
 struct Root: View {
+    @ObservedObject var skins = SkinStore.shared
     @ObservedObject var m = Mixer.shared
     @ObservedObject var shell = Shell.shared
     var inWindow = true
@@ -227,7 +243,7 @@ struct Root: View {
         HStack(spacing: 0) {
             main
             if inWindow && m.drawerOpen { Divider(); Drawer() }
-        }.background(K.bg).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
+        }.id(skins.id).background(SkinBackdrop()).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
         .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelUnit?.id) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelStrip?.fx.count) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
@@ -237,26 +253,29 @@ struct Root: View {
         HStack(spacing: 12) {
             // v32: RESET, the first button at the upper left
             Button { m.resetAll() } label: {
-                Text("RESET").font(.system(size: 11, weight: .bold)).tracking(1.5).foregroundStyle(K.accent)
+                Text("RESET").font(K.cond(15)).tracking(3).foregroundStyle(K.accent)
                     .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
                 .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
                 if !inWindow { Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(K.dim) }
-                Text(Shell.title).font(.system(size: 15, weight: .thin)).tracking(8); Text("v\(VERSION)").font(.system(size: 11)).foregroundStyle(K.dim)
+                Text("- - -").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(2)
+                Text(Shell.title).font(K.cond(26)).tracking(12)
+                Text("- - -").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(2)
+                Text("v\(VERSION)").font(K.cond(13)).foregroundStyle(K.dim)
             }
             .padding(.horizontal, 4).padding(.vertical, 3)
             .overlay(DragOut(tip: inWindow ? "\(APP_NAME). Drag to move the window." : "\(APP_NAME). Drag away from the menu bar to detach."))
-            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(.system(size: 11, weight: .bold)).foregroundStyle(K.accent) }
+            if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(K.val(15)).tracking(2).foregroundStyle(K.accent2) }
         }.fixedSize()
     }
     var levels: some View {
         HStack(spacing: 12) {
-            KnobArc(frac: Double(m.duckDepth + 60) / 57).frame(width: 24, height: 24)
-            Text("DUCK DEPTH").font(.system(size: 10, weight: .semibold)).tracking(1.5).foregroundStyle(K.dim)
+            KnobArc(frac: Double(m.duckDepth + 60) / 57)
+            Text("D U C K   D E P T H").font(K.cond(12)).tracking(3).foregroundStyle(K.dim)
             Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
-                Text("\(Int(m.duckDepth)) dB").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.accent)
+                Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
             }
             DefaultOutMenu()
             E16Button().pressHover()
@@ -275,8 +294,10 @@ struct Root: View {
                      help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { if inWindow { m.drawerOpen.toggle() } else { m.drawerOpen = true } }
             if inWindow {
                 TopButton()
+                SkinButton()
                 HeadIcon(symbol: "menubar.arrow.up.rectangle", help: "Attach to menu bar", id: "attach") { shell.attach() }
             } else {
+                SkinButton()
                 HeadIcon(symbol: "macwindow.on.rectangle", help: "Detach: the mixer in its own window", id: "detach") { shell.detach() }
             }
             GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }.pressHover()
@@ -299,8 +320,8 @@ struct Root: View {
                     HStack(spacing: 12) { actions; Spacer(minLength: 0) }
                 }
             }.padding(.horizontal, 12).padding(.vertical, 7)
-            if !m.rivalConflict.isEmpty { Text(m.rivalConflict).font(.system(size: 12)).foregroundStyle(.orange).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
-            if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(.yellow).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
+            if !m.rivalConflict.isEmpty { Text(m.rivalConflict).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
+            if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
             // v21: MASTER first on the left, then a wider gap and a hairline, then the apps (they scroll, MASTER stays)
             HStack(spacing: 0) {
                 MasterStrip().padding(.leading, 10).padding(.vertical, 10)
@@ -316,12 +337,17 @@ struct Root: View {
                 }
             }
         }
-        .background(K.bg).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
+        .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
+        // v36: MASTER's colour was a salmon [127, 70, 70] from an earlier pick; it goes back to the role model's deliberate off-white, once
+        if !UserDefaults.standard.bool(forKey: "v36.masterColour") {
+            if (UserDefaults.standard.array(forKey: "colour.master") as? [Int]) == [127, 70, 70] { UserDefaults.standard.removeObject(forKey: "colour.master") }
+            UserDefaults.standard.set(true, forKey: "v36.masterColour")
+        }
         E16Link.migrate(); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
         // v17 detachable into its own window (Detach.swift)
@@ -356,8 +382,8 @@ struct E16Button: View {
     var body: some View {
         Button { bright.toggle() } label: {
             // v27b (Marko, 13.12.2026: "just make it the same as before, same look"): the v26 badge, word only
-            Text("E16").font(.system(size: 11, weight: .bold)).frame(width: 38, height: 20)
-                .background(e.connected ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 4))
+            Text("E16").font(K.cond(14)).tracking(2).frame(width: 38, height: 20)
+                .background(e.connected ? K.accent : Color(white: 0.40), in: RoundedRectangle(cornerRadius: 4))
                 .foregroundStyle(.black)
         }.buttonStyle(.plain)
         .overlay(RightClick { bright = true })
@@ -377,11 +403,11 @@ struct MasterStrip: View {
         VStack(spacing: 6) {
             Image(systemName: ms.mute ? "speaker.slash.fill" : "speaker.wave.3.fill").font(.system(size: 18)).frame(width: 30, height: 30)
                 .foregroundStyle(ms.mute ? K.dim : tint)
-            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : dbText(v)) : "fixed" }.font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(m.strips.contains { $0.clip } ? Color.white : K.accent)
-                .frame(width: 70, height: 20).background(m.strips.contains { $0.clip } ? Color.red.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
+            LiveText(live: ms.live) { [mute = ms.mute, settable = ms.settable] v in settable ? (mute ? "muted" : dbText(v)) : "fixed" }.font(K.val(15)).foregroundStyle(m.strips.contains { $0.clip } ? Color.white : K.accent)
+                .frame(width: 70, height: 20).background(m.strips.contains { $0.clip } ? K.clipRed.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
             Text(ms.device.isEmpty ? "no output" : ms.device).font(.system(size: 9, weight: .medium)).lineLimit(1).foregroundStyle(K.dim)
                 .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
-            Text("SYSTEM").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 70, height: 16)
+            Text("S Y S T E M").font(K.cond(11)).tracking(2).foregroundStyle(K.dim).frame(width: 70, height: 16)
                 .background(K.well.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
             HStack(spacing: 5) {
                 MeterPair(lv: ms.levels).padding(.vertical, 17)
@@ -390,35 +416,27 @@ struct MasterStrip: View {
                     .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35)
             }.frame(maxHeight: .infinity)
             // v26: the same fixed place also says when another app changes the volume while MASTER moves (no layout shift)
-            Text(!ms.settable ? "No volume on this device" : (ms.warning.isEmpty ? " " : ms.warning)).font(.system(size: 9, weight: .medium)).foregroundStyle(.orange)
+            Text(!ms.settable ? "No volume on this device" : (ms.warning.isEmpty ? " " : ms.warning)).font(.system(size: 9, weight: .medium)).foregroundStyle(K.hot)
                 .lineLimit(2).multilineTextAlignment(.center).frame(width: 78, height: 24).minimumScaleFactor(0.7)
                 .help(ms.warning.isEmpty ? "" : "Another app moved the Mac's volume while MASTER was moving; MASTER kept its own value. The volume keys, Control Centre, or MIDI to Key Stroke listening to the E16's knob 1.")
             Button { ms.set(mute: !ms.mute) } label: {
-                Text("MASTER").font(.system(size: 11, weight: .bold)).tracking(1)
+                Text("MASTER").font(K.cond(14)).tracking(3)
                     .frame(width: 74, height: 34)
-                    .background(ms.mute ? Color(white: 0.28) : tint.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(ms.mute ? Color(white: 0.55) : E16Palette.ink(tile))
+                    .background(ms.mute ? Color(white: 0.20) : tint.opacity(0.90), in: RoundedRectangle(cornerRadius: 4))
+                    .foregroundStyle(ms.mute ? Color(white: 0.45) : E16Palette.ink(tile))
             }.buttonStyle(.plain).pressHover().disabled(!ms.canMute)
                 .overlay(RightClick { picking = true })
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
         }
         .padding(.vertical, 10).frame(width: 112)
-        .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
+        .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint.opacity(0.35), lineWidth: 1))
     }
 }
 
-/// v35: a knob in the Illusion manner: a dark round cap, a short white pointer and a lit arc in the accent colour showing the value (frac 0...1)
+/// the duck-depth knob: the skin's knob (kit)
 struct KnobArc: View {
     let frac: Double
-    var body: some View {
-        let f = max(0, min(1, frac))
-        ZStack {
-            Circle().trim(from: 0.125, to: 0.875).stroke(K.ledOff, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(90))
-            Circle().trim(from: 0.125, to: 0.125 + 0.75 * f).stroke(K.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(90))
-            Circle().fill(LinearGradient(colors: [Color(red: 0.24, green: 0.28, blue: 0.38), Color(red: 0.08, green: 0.10, blue: 0.16)], startPoint: .top, endPoint: .bottom)).padding(4)
-            Capsule().fill(Color.white).frame(width: 1.5, height: 6).offset(y: -5).rotationEffect(.degrees(-135 + 270 * f))
-        }
-    }
+    var body: some View { SkinKnob(frac: frac, size: 30) }
 }

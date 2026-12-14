@@ -6,9 +6,9 @@ as the menu-bar icon (app/Detach.swift menuIcon). Renders icon/AppIcon.iconset (
 Small sizes keep strokes at least ~1.3 px, drop the outer wave at 32 px and both at 16 px so the mark stays readable.
 usage: python3 icon/make_icon.py"""
 import os, math
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
-ORANGE = (250, 125, 18, 255)           # the app's orange (Detach.swift: 0.98, 0.49, 0.07)
+ORANGE = (247, 60, 105, 255)           # v36: pink-red #f73c69 (the name ORANGE stayed); the tile is charcoal #1f2123 to #0f1014 with a soft pink-red glow at the foot
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # geometry on a 1024 canvas
@@ -29,7 +29,21 @@ def render(px: int) -> Image.Image:
     k = S / 1024
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([BG_INSET * k, BG_INSET * k, (1024 - BG_INSET) * k, (1024 - BG_INSET) * k], radius=BG_RADIUS * k, fill=(0, 0, 0, 255))
+    box = [BG_INSET * k, BG_INSET * k, (1024 - BG_INSET) * k, (1024 - BG_INSET) * k]
+    # charcoal gradient top #1f2123 -> bottom #0f1014, a pink-red glow at the foot, all cut to the rounded square
+    tile = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tile)
+    y0, y1 = int(box[1]), int(box[3])
+    for y in range(y0, y1):
+        t = (y - y0) / max(1, y1 - y0)
+        td.line([(0, y), (S, y)], fill=(int(31 + (15 - 31) * t), int(33 + (16 - 33) * t), int(35 + (20 - 35) * t), 255))
+    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).ellipse([S * 0.15, S * 0.70, S * 0.85, S * 1.05], fill=(247, 60, 105, 90))
+    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.07))
+    tile = Image.alpha_composite(tile, glow)
+    mask = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(box, radius=BG_RADIUS * k, fill=255)
+    img.paste(tile, (0, 0), mask)
     # stroke: 40/1024 of the icon, but never thinner than ~1.3 px of the final size
     w = max(STROKE * k, 1.3 * ss) if px <= 64 else STROKE * k
     w = int(round(w))

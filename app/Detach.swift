@@ -14,7 +14,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     static let title = "AAM"
     static let frameName = "AAM.window"
     static let windowID = "aam.window"
-    static let orange = NSColor(srgbRed: 0.98, green: 0.49, blue: 0.07, alpha: 1)
+    static let orange = NSColor(srgbRed: 0.969, green: 0.235, blue: 0.412, alpha: 1)   // v36: pink-red #f73c69 (the name stayed)
 
     @Published private(set) var detached: Bool
     @Published private(set) var onTop: Bool
@@ -57,9 +57,12 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         let side: CGFloat = 18
         let img = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
             // the v26 geometry (1024 canvas): speaker x 360...520, waves to x 696, y 386...638; fitted into 18 pt
-            let lw: CGFloat = 1.4, x0: CGFloat = 352, w0: CGFloat = 352, y0: CGFloat = 512
-            let k = (side - lw) / w0
-            func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: lw / 2 + (x - x0) * k, y: side / 2 + (y - y0) * k) }
+            let lw: CGFloat = 1.3, x0: CGFloat = 352, w0: CGFloat = 352, y0: CGFloat = 512
+            // v36: a charcoal rounded tile, the speaker and waves pink-red on it, 2 pt of room round the mark
+            NSColor(srgbRed: 0.12, green: 0.125, blue: 0.135, alpha: 1).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: side, height: side), xRadius: 4, yRadius: 4).fill()
+            let k = (side - 4 - lw) / w0
+            func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + lw / 2 + (x - x0) * k, y: side / 2 + (y - y0) * k) }
             orange.setStroke()
             let sp = NSBezierPath()
             let pts: [(CGFloat, CGFloat)] = [(360, 462), (426, 462), (520, 386), (520, 638), (426, 562), (360, 562)]
@@ -153,7 +156,8 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
         w.appearance = NSAppearance(named: .darkAqua)
-        w.backgroundColor = NSColor(srgbRed: 0.045, green: 0.062, blue: 0.105, alpha: 1)
+        w.backgroundColor = SkinStore.shared.skin.windowNSColor
+        NotificationCenter.default.addObserver(forName: .skinChanged, object: nil, queue: .main) { [weak w] _ in w?.backgroundColor = SkinStore.shared.skin.windowNSColor }
         w.contentMinSize = NSSize(width: 520, height: 420)
         w.isReleasedWhenClosed = false
         w.collectionBehavior.insert(.fullScreenAuxiliary)
@@ -273,7 +277,7 @@ struct TopButton: View {
     @ObservedObject var shell = Shell.shared
     var body: some View {
         Button { shell.setOnTop(!shell.onTop) } label: {
-            Text("TOP").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(shell.onTop ? Color.green : K.dim)
+            Text("TOP").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(shell.onTop ? K.accent : K.dim)
                 .frame(width: 38, height: 24).contentShape(Rectangle())
         }.buttonStyle(.plain).pressHover()
         .help(shell.onTop ? "The window stays above every other window. Click: a normal window." : "Keep the window above every other window")

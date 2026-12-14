@@ -95,7 +95,7 @@ struct StripOutMenu: View {
             }
         } label: {
             Text(own ? (there ? m.outName(s.outUID) : "not connected") : "Default").font(.system(size: 9, weight: .medium)).lineLimit(1)
-                .foregroundStyle(own ? (there ? Color.white : Color.orange) : K.dim)
+                .foregroundStyle(own ? (there ? Color.white : K.hot) : K.dim)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 74, height: 14)
         .help(own ? (there ? "\(s.name) plays to \(m.outName(s.outUID))." : "The device of \(s.name) is not connected: it plays to the default until it is back.") : "\(s.name) plays to the Mac's default output. Click to give it a device of its own.")

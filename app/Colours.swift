@@ -34,7 +34,7 @@ enum E16Palette {
 }
 
 extension Mixer {
-    static let masterDefault = [108, 110, 117]        // a cool white: the master stands apart from the apps
+    static var masterDefault: [Int] { let c = K.sk.masterRGB; return [Int((c.0 * 127).rounded()), Int((c.1 * 127).rounded()), Int((c.2 * 127).rounded())] }   // v36: a deliberate colour per skin (PLATES: off-white)
     /// the app's own colour when nobody chose one: by its place, as until v20
     func defaultRGB7(_ id: String) -> [Int] {
         if id == Master.id { return Mixer.masterDefault }
@@ -116,7 +116,7 @@ struct ColourPicker: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 3).fill(E16Palette.color(now)).frame(width: 14, height: 14)
-                Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Text(name.uppercased()).font(K.cond(15)).tracking(1).lineLimit(1)
                 Spacer(minLength: 8)
                 Text("E16 colours").font(.system(size: 10)).foregroundStyle(K.dim)
             }

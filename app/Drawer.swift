@@ -167,7 +167,7 @@ struct PresetBar: View {
             Button("Save") { save() }.disabled(Mixer.clean(name).isEmpty).help("Save the plugin as it is now under this name (same name: overwritten)")
             Button("Rename") { m.renamePreset(u, u.preset, name) }.disabled(u.preset.isEmpty || Mixer.clean(name).isEmpty || Mixer.clean(name) == u.preset).help("Give the recalled snapshot the name in the field")
             Button("Delete") { m.deletePreset(u, u.preset); name = "" }.disabled(u.preset.isEmpty).help("Delete the recalled snapshot")
-            if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(.orange) }
+            if !note.isEmpty { Text(note).font(.system(size: 11)).foregroundStyle(K.hot) }
         }
         .font(.system(size: 12)).frame(height: 26)
         .onAppear { m.loadPresetNames(u); name = u.preset }

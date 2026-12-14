@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- AAM icon v27 (13.12.2026): black rounded square, orange OUTLINE speaker and two waves, zero fill, no circle.
+  <!-- AAM icon v27 (13.12.2026): black rounded square, pink-red OUTLINE (v36) speaker and two waves, zero fill, no circle.
        Rendered by make_icon.py (the v26 speaker scaled 1.6x around the centre, moved 14 left; stroke 40 at 1024). -->
-  <rect x="100" y="100" width="824" height="824" rx="185" fill="#000"/>
-  <g transform="translate(498 512) scale(1.6) translate(-512 -512)" fill="none" stroke="#FA7D12" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f2123"/><stop offset="1" stop-color="#0f1014"/></linearGradient></defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+  <g transform="translate(498 512) scale(1.6) translate(-512 -512)" fill="none" stroke="#F73C69" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
     <path d="M360 462 H426 L520 386 V638 L426 562 H360 Z"/>
     <path d="M591.6 461.9 A78 78 0 0 1 591.6 562.1"/>
     <path d="M646.9 415.6 A150 150 0 0 1 646.9 608.4"/>
