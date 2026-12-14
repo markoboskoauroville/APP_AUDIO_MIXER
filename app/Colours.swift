@@ -141,7 +141,7 @@ struct ColourPicker: View {
                 Text(custom ? "Kept for this app" : "The app's own colour").font(.system(size: 10)).foregroundStyle(K.dim)
             }
         }
-        .padding(14).frame(width: 12 * 22 + 11 * 5 + 28).background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+        .padding(14).frame(width: 12 * 22 + 11 * 5 + 28).background(K.bg).foregroundStyle(.white).tint(K.accent).preferredColorScheme(.dark)
     }
 }
 

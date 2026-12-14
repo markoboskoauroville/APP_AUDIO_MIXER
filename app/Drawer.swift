@@ -25,7 +25,7 @@ struct SlotRow: View {
             Button { m.removeEffect(s, u) } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Remove")
         }
         .padding(.horizontal, 10).frame(height: 34)
-        .background(m.panelUnit === u ? Color.accentColor.opacity(0.35) : K.strip, in: RoundedRectangle(cornerRadius: 5))
+        .background(m.panelUnit === u ? K.accent.opacity(0.35) : K.strip, in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle()).onTapGesture { m.openEffect(s, u) }
     }
 }

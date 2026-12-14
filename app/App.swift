@@ -6,14 +6,15 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 32
+let VERSION = 33
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
     static let bg = Color(red: 0.10, green: 0.105, blue: 0.115), strip = Color(red: 0.155, green: 0.16, blue: 0.175)
     static let well = Color(red: 0.06, green: 0.065, blue: 0.07), line = Color.white.opacity(0.08), dim = Color.white.opacity(0.55)
     /// the strip colours as numbers: the window and the E16's rings use the same ones
-    static let rgb: [(Double, Double, Double)] = [(0.20, 0.55, 0.95), (0.95, 0.62, 0.15), (0.35, 0.78, 0.40), (0.85, 0.30, 0.35), (0.65, 0.45, 0.90), (0.20, 0.75, 0.75)]
+    static let rgb: [(Double, Double, Double)] = [(1.00, 0.54, 0.24), (0.96, 0.69, 0.25), (0.93, 0.40, 0.22), (0.98, 0.80, 0.40), (0.80, 0.50, 0.30), (1.00, 0.68, 0.52)]   // v33: warm palette, no blue (#FF8A3D, #F5B041 and kin)
+    static let accent = Color(red: 1.0, green: 0.54, blue: 0.24)
     static let colours: [Color] = rgb.map { Color(red: $0.0, green: $0.1, blue: $0.2) }
 }
 
@@ -190,7 +191,7 @@ struct Root: View {
         HStack(spacing: 0) {
             main
             if inWindow && m.drawerOpen { Divider(); Drawer() }
-        }.background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark)
+        }.background(K.bg).foregroundStyle(.white).tint(K.accent).preferredColorScheme(.dark)
         .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelUnit?.id) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
         .onChange(of: m.panelStrip?.fx.count) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
@@ -278,7 +279,7 @@ struct Root: View {
                 }
             }
         }
-        .background(K.bg).foregroundStyle(.white).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
+        .background(K.bg).foregroundStyle(.white).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 500)
     }
 }
 
