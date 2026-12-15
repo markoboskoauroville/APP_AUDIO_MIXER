@@ -13,6 +13,17 @@
 // Every colour sent is scaled by the LED brightness (v21, right-click on the E16 badge): Remote Mode has no brightness command
 // of its own (ENTER, EXIT, LED, LED RING, OLED only), so the brightness is in the colours. The screen is not dimmed by it.
 // The E16 is held in Remote Mode and given back (EXIT) when the button is switched off or the app quits.
+// v49 (15.12.2026, Marko: "E16 control is still stuttering, it's not smooth ... It's slow when I start to do things. It's jumpy
+// and unsmooth." and "connect my E16 directly to any application using E16 so it works smooth and fast and reliable"):
+//   - a turn moves the fader from the very next screen frame: a follower (time constant 25 ms) instead of the spring, which
+//     started every turn from standstill (ease-in: half of a click after 76 ms, 90 % after 177 ms) and trailed a running hand
+//     by 90 ms. A push keeps the spring (ease in and out, about half a second), as Marko asked in v12.
+//   - the ring shows where the knob sent the fader (the target), not where the glide is on its way, and goes out in the
+//     same call as the turn (kits/e16-badge E16RingSender: leading edge, only the changed ring, at most 50 a second); until
+//     v48 it waited for the 25 Hz timer and carried all sixteen rings.
+//   - the E16's messages are stamped on CoreMIDI's thread; GET /e16/latency gives turn -> fader moving -> fader there ->
+//     ring sent, median and 95th percentile; POST /e16/inject {test: true} measures it even while another app holds the E16.
+//   - the handover follows the owner notification (mantra.e16.changed) at once instead of the next half-second check.
 import SwiftUI
 import AppKit
 import QuartzCore
@@ -64,6 +75,10 @@ final class E16Link: ObservableObject {
     static let firstStripKnob = 4                 // 0-based: knob 5 is the first app
     static let stripKnobs = 16 - firstStripKnob   // twelve apps on the E16
     private var port: E16Port?
+    /// v49: the rings go out through the kit's sender (leading edge, only the changed rings, at most 50 a second)
+    private var rings: E16RingSender?
+    /// v49: the same sender with no device behind it, for POST /e16/inject {test: true} while another app holds the E16
+    private lazy var dryRings: E16RingSender = { let r = E16RingSender { _ in }; r.onSent = { t, k in DispatchQueue.main.async { E16Probe.ringSent(t, k) } }; return r }()
     private var timer: Timer?
     private var last: Look?
     private var shift = false
@@ -76,6 +91,8 @@ final class E16Link: ObservableObject {
         // popovers do not stop it.
         let t = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common); timer = t
+        // v49: a click on any app's badge is heard at once (the kit posts it), not at the next half-second check
+        DistributedNotificationCenter.default().addObserver(forName: E16Owner.changed, object: nil, queue: .main) { [weak self] _ in self?.checkOwner() }
         if on { connect() }
     }
     func connect() {
@@ -85,7 +102,7 @@ final class E16Link: ObservableObject {
         DispatchQueue.global().async {
             let p = E16Port()
             if let p {
-                p.onMessage = { [weak self] b in DispatchQueue.main.async { self?.heard(b) } }
+                p.onTimed = { [weak self] b, t in DispatchQueue.main.async { self?.heard(b, at: t) } }
                 _ = p.enterRemote(timeout: 2)
             }
             DispatchQueue.main.async {
@@ -93,12 +110,20 @@ final class E16Link: ObservableObject {
                 guard self.on else { p?.exitRemote(); return }
                 guard self.yieldedTo == nil else { return }                                  // taken meanwhile: no EXIT
                 self.port = p; self.last = nil; self.screenSent = nil
+                self.rings = p.map { p in
+                    let r = E16RingSender { [weak p] bytes in p?.send(bytes) }
+                    r.onSent = { t, k in DispatchQueue.main.async { E16Probe.ringSent(t, k); E16Link.logSent(t, "LED RING x\(k.count)", 7 * k.count + 12) } }
+                    return r
+                }
                 self.state = p == nil ? "E16 not found" : "connected"
             }
         }
     }
     func disconnect() {
-        port?.exitRemote(); port = nil; last = nil; screenSent = nil; state = ""
+        port?.exitRemote(); port = nil; rings = nil; last = nil; screenSent = nil; state = ""
+    }
+    static func logSent(_ t: Double, _ what: String, _ n: Int) {
+        sentLog.append((t, what, n)); if sentLog.count > 60 { sentLog.removeFirst(sentLog.count - 60) }
     }
     /// What the E16 must show now: MASTER on knob 1, the first row's other three dark, the apps from knob 5, all dimmed by
     /// the LED brightness.
@@ -114,13 +139,13 @@ final class E16Link: ObservableObject {
         let grey = [14, 14, 14]
         var labels: [String] = [], rings: [Ring] = []
         labels.append("MSTR")
-        rings.append(ring(ms.mute ? grey : m.rgb7(Master.id), Double(Fader.pos(ms.dbValue()))))
+        rings.append(ring(ms.mute ? grey : m.rgb7(Master.id), Double(Fader.pos(m.masterTarget()))))   // v49: where the knob sent it
         for _ in 1..<E16Link.firstStripKnob { labels.append(""); rings.append(Ring(r: 0, g: 0, b: 0, amount: 0)) }
         for i in 0..<E16Link.stripKnobs {
             guard i < strips.count else { labels.append(""); rings.append(Ring(r: 0, g: 0, b: 0, amount: 0)); continue }
             let s = strips[i]
             labels.append(String(s.name.replacingOccurrences(of: " ", with: "").prefix(4)))
-            rings.append(ring(s.mute ? grey : m.rgb7(s.id), Double(Fader.pos(s.db))))
+            rings.append(ring(s.mute ? grey : m.rgb7(s.id), Double(Fader.pos(m.glideTarget(s)))))      // v49: the target, at once
         }
         return Look(name: "mixer", title: E16Tag.title("AUDIO MIXER", app: APP_NAME), labels: labels, rings: rings)   // v44: AAM in the right corner
     }
@@ -136,26 +161,27 @@ final class E16Link: ObservableObject {
         guard let h = E16Owner.holderName(), h != APP_NAME else { return nil }
         return h
     }
+    /// who holds the E16: on the kit's notification (v49) and every half second
+    private func checkOwner() {
+        let other = E16Link.otherOwner()
+        guard other != yieldedTo else { return }
+        yieldedTo = other
+        if let other {
+            port?.onTimed = nil; port = nil; rings = nil; last = nil; screenSent = nil; state = "given to " + other   // the old port hears nothing more
+            NSLog("AAM E16 yield: held by %@", other)
+        } else {
+            state = ""; NSLog("AAM E16 yield over: the E16 comes back")
+            if on { connect() }
+        }
+    }
     private func tick() {
         ticks += 1
-        if ticks % 12 == 0 {
-            let other = E16Link.otherOwner()
-            if other != yieldedTo {
-                yieldedTo = other
-                if let other {
-                    port?.onMessage = nil; port = nil; last = nil; screenSent = nil; state = "given to " + other   // the old port hears nothing more
-                    NSLog("AAM E16 yield: held by %@", other)
-                } else {
-                    state = ""; NSLog("AAM E16 yield over: the E16 comes back")
-                    if on { connect() }
-                }
-            }
-        }
+        if ticks % 12 == 0 { checkOwner() }
         if yieldedTo != nil { return }
         if on, port == nil, ticks % 75 == 0 { connect() }                                    // plugged in later: found within 3 s
         guard let port else { return }
         if ticks % 75 == 0, E16Port.endpoint(destinations: true, port: 1) == nil {           // unplugged
-            self.port = nil; last = nil; screenSent = nil; state = "E16 not found"; return
+            self.port = nil; rings = nil; last = nil; screenSent = nil; state = "E16 not found"; return
         }
         let l = look()
         let screenOn = screen >= 0.5
@@ -165,24 +191,31 @@ final class E16Link: ObservableObject {
         } else if screenSent != true || last == nil || l.labels != last!.labels {
             send(port, "LABELS", E16Message.labels(title: l.title, labels: l.labels)); screenSent = true
         }
-        if l != last {
-            let lit = l.rings.filter { $0.r + $0.g + $0.b > 0 && $0.amount > 0 }.count
-            send(port, "LED RING x16, lit \(lit), brightest \(l.rings.map { max($0.r, $0.g, $0.b) }.max() ?? 0)", E16Message.rings(l.rings))
-        }
+        if last == nil { rings?.reset() }
+        if l != last { rings?.update(l.rings) }                                            // v49: the sender diffs and paces
         last = l
+    }
+    /// v49: the rings follow the hand in the same call (the sender paces them), not at the next 40 ms tick
+    private func pushRings(test: Bool) {
+        let l = look()
+        if let rings, yieldedTo == nil { rings.update(l.rings) } else if test { dryRings.update(l.rings) }
     }
     /// v23: every message from the E16 as it arrived (time, bytes), the last 400, for GET /e16/log
     static var rawLog: [(Double, [UInt8])] = []
     /// POST /e16/inject: the same path as a real turn or push (tests without a hand on the knob)
-    func inject(_ b: [UInt8]) { heard(b) }
-    private func heard(_ b: [UInt8]) {
-        E16Link.rawLog.append((CACurrentMediaTime(), b)); if E16Link.rawLog.count > 400 { E16Link.rawLog.removeFirst(E16Link.rawLog.count - 400) }
-        guard on, yieldedTo == nil, b.count >= 3 else { return }
+    /// v49: `test` = a measurement: it works while another app holds the E16 (the faders move, nothing goes to the device; the
+    /// rings go to a sender with no device behind it so their timing is still measured)
+    func inject(_ b: [UInt8], test: Bool = false) { heard(b, at: CACurrentMediaTime(), test: test) }
+    private func heard(_ b: [UInt8], at t0: Double, test: Bool = false) {
+        E16Link.rawLog.append((t0, b)); if E16Link.rawLog.count > 400 { E16Link.rawLog.removeFirst(E16Link.rawLog.count - 400) }
+        guard on, yieldedTo == nil || test, b.count >= 3 else { return }
+        defer { pushRings(test: test) }
         let m = Mixer.shared
         let kind = b[0] & 0xF0
         if kind == 0xB0, (1...16).contains(Int(b[1])) {                                     // a turn, relative
             let knob = Int(b[1]) - 1
-            let raw = Int(b[2]), step = raw < 64 ? raw : raw - 128
+            let step = E16Message.step(b[2])
+            E16Probe.turn(knob: knob, at: t0, step: step)
             // v21: MASTER, the Mac's volume. OXI Remote Mode sends a turn as a relative CC: clockwise 0x01...0x08, counter-
             // clockwise 0x7F...0x78 (two's complement), so step > 0 = clockwise = louder. v23: it glides there (the same Glide
             // as the strips) instead of jumping a step per message.
@@ -221,6 +254,8 @@ final class E16Link: ObservableObject {
 // timer that menus and popovers do not stop.
 final class Glide {
     var target: CGFloat; var vel: CGFloat = 0; var w: CGFloat; var pos: CGFloat?
+    /// v49: a turn FOLLOWS (time constant `tau`, seconds): it moves from the first frame, no ease-in; nil = the spring (a push)
+    var tau: CGFloat?
     init(target: CGFloat, w: CGFloat) { self.target = target; self.w = w }
 }
 
@@ -277,6 +312,7 @@ extension Mixer {
         let t = Fader.pos(max(-60, min(12, v)))
         // v24: a new glide starts where the DEVICE is (the fader can be behind a change from outside)
         if let g = Mixer.glides[Master.id] { g.target = t; g.w = 22 } else { let g = Glide(target: t, w: 22); g.pos = Fader.pos(ms.dbValue()); Mixer.glides[Master.id] = g }
+        Mixer.glides[Master.id]?.tau = Mixer.followTau; Mixer.glides[Master.id]?.vel = 0                 // v49: a turn follows
         startGlideClock()
     }
     private func startGlideClock() {
@@ -291,10 +327,17 @@ extension Mixer {
         let t = Fader.pos(max(-60, min(12, db)))
         let w: CGFloat = quick ? 22 : 9                 // a turn follows the hand closely; a push takes about half a second
         if let g = Mixer.glides[s.id] { g.target = t; g.w = w } else { let g = Glide(target: t, w: w); g.pos = Fader.pos(s.db); Mixer.glides[s.id] = g }
+        // v49: a turn (quick) follows from the next frame; a push keeps the spring (ease in, ease out)
+        if let g = Mixer.glides[s.id] { if quick { g.tau = Mixer.followTau; g.vel = 0 } else { g.tau = nil } }
         startGlideClock()
     }
-    /// one critically damped spring step over dt, in sub-steps of at most 1/240 s (stable at any frame time)
+    /// v49: the turn follower's time constant: 25 ms (63 % of a click in the first 25 ms, 95 % in 75 ms, a running hand
+    /// trailed by 25 ms instead of the spring's 90 ms); big device steps (4 clicks at once) still arrive as a short slide
+    static let followTau: CGFloat = 0.025
+    /// one critically damped spring step over dt, in sub-steps of at most 1/240 s (stable at any frame time); v49: a follower
+    /// glide (tau) moves exponentially toward the target, from the first frame
     private static func spring(_ g: Glide, _ x0: CGFloat, _ dt: CGFloat) -> CGFloat {
+        if let tau = g.tau { g.vel = 0; return x0 + (g.target - x0) * (1 - exp(-dt / tau)) }
         var x = x0, left = dt
         while left > 0 {
             let h = min(left, 1.0 / 240)
@@ -314,6 +357,7 @@ extension Mixer {
                 }
                 x = max(0, min(1, x)); g.pos = x
                 Master.shared.applyDb(Fader.val(x))
+                E16Probe.frame(id: id, pos: x)
                 Mixer.masterTrace.append((CACurrentMediaTime(), Double(g.target), Double(x)))
                 if Mixer.masterTrace.count > 600 { Mixer.masterTrace.removeFirst(Mixer.masterTrace.count - 600) }
                 continue
@@ -324,6 +368,7 @@ extension Mixer {
             if abs(g.target - x) < 0.0015 && abs(g.vel) < 0.01 { x = g.target; Mixer.glides[id] = nil }
             x = max(0, min(1, x)); g.pos = x
             set(s, db: Fader.val(x))
+            E16Probe.frame(id: id, pos: x)
         }
         if Mixer.glides.isEmpty { FrameClock.shared.stop() }
     }
@@ -331,3 +376,58 @@ extension Mixer {
 
 // MARK: the light popup (v21-v27) and its parts (LightButton, SegmentMeter, Led) moved to MANTRA_MANIFEST kits/e16-badge
 // (E16Kit.swift, v43, 14.12.2026): the same panel opens from the E16 badge of every app.
+
+/// v49: the latency of a turn, measured inside the app (GET /e16/latency, POST /e16/latency/reset). Per turn: t0 = when CoreMIDI
+/// delivered it (or the inject), `main` = when the main thread handled it, `move` = the first frame that moved that fader,
+/// `there` = the first frame within 0.1 dB of where that turn sent it (or past it), `ring` = the first ring message carrying
+/// that knob. Also the fader's positions frame by frame (the step sequence) for the last test.
+enum E16Probe {
+    struct Turn { let knob: Int; let id: String; let t0: Double; let main: Double; let target: Float; let dir: Float
+        var move: Double?; var there: Double?; var ring: Double?; let startPos: CGFloat }
+    static var turns: [Turn] = []
+    static var trace: [(Double, String, Double)] = []          // (time, id, dB) every frame while a fader moves
+    static func id(knob: Int) -> String? {
+        if knob == 0 { return Master.id }
+        let i = knob - E16Link.firstStripKnob, m = Mixer.shared
+        return i >= 0 && i < m.strips.count ? m.strips[i].id : nil
+    }
+    /// called before the turn moves the target: records where it will send the fader
+    static func turn(knob: Int, at t0: Double, step: Int) {
+        guard let id = id(knob: knob) else { return }
+        let m = Mixer.shared
+        let from: Float = id == Master.id ? m.masterTarget() : (m.strips.first { $0.id == id }.map { m.glideTarget($0) } ?? 0)
+        let to = max(-60, min(12, from + Float(step) * 0.5))
+        let pos = Mixer.glides[id]?.pos ?? Fader.pos(id == Master.id ? Master.shared.dbValue() : (m.strips.first { $0.id == id }?.db ?? 0))
+        turns.append(Turn(knob: knob, id: id, t0: t0, main: CACurrentMediaTime(), target: to, dir: to >= from ? 1 : -1, startPos: pos))
+        if turns.count > 2000 { turns.removeFirst(turns.count - 2000) }
+    }
+    static func frame(id: String, pos: CGFloat) {
+        let now = CACurrentMediaTime(), db = Fader.val(pos)
+        trace.append((now, id, Double(db))); if trace.count > 4000 { trace.removeFirst(trace.count - 4000) }
+        for i in turns.indices.reversed() where turns[i].id == id {
+            if now - turns[i].t0 > 3 { break }
+            if turns[i].move == nil, abs(pos - turns[i].startPos) > 0.00001 { turns[i].move = now }
+            if turns[i].there == nil, (db - turns[i].target) * turns[i].dir >= -0.1 { turns[i].there = now }
+        }
+    }
+    static func ringSent(_ t: Double, _ knobs: [Int]) {
+        for i in turns.indices.reversed() {
+            if t - turns[i].t0 > 3 { break }
+            if turns[i].ring == nil, turns[i].t0 <= t, knobs.contains(turns[i].knob) { turns[i].ring = t }
+        }
+    }
+    static func reset() { turns = []; trace = [] }
+    static func stats(_ xs: [Double]) -> [String: Any] {
+        let v = xs.sorted(); guard !v.isEmpty else { return ["n": 0] }
+        func q(_ p: Double) -> Double { (v[min(v.count - 1, Int((Double(v.count - 1) * p).rounded()))] * 1000).rounded(toPlaces: 1) }
+        return ["n": v.count, "median_ms": q(0.5), "p95_ms": q(0.95), "max_ms": q(1)]
+    }
+    static var json: [String: Any] {
+        ["turns": turns.count,
+         "main_thread": stats(turns.map { $0.main - $0.t0 }),
+         "fader_moves": stats(turns.compactMap { t in t.move.map { $0 - t.t0 } }),
+         "fader_there": stats(turns.compactMap { t in t.there.map { $0 - t.t0 } }),
+         "ring_sent": stats(turns.compactMap { t in t.ring.map { $0 - t.t0 } }),
+         "step_sequence_t_id_db": trace.suffix(1500).map { [$0.0.rounded(toPlaces: 4), $0.1, $0.2.rounded(toPlaces: 3)] as [Any] }]
+    }
+}

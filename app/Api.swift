@@ -119,6 +119,9 @@ final class Api {
                          "POST /master": "{db?: -60 (-inf) ... +12, volume?: 0...1, mute?: bool}  MASTER as a dB fader (v33): up to 0 dB the Mac's volume (0 dB = 100 %), above 0 dB the volume stays at 100 % and every app gets the extra gain",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
                          "POST /e16": "{brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
+                         "POST /e16/inject": "{bytes: [status, data1, data2], test?: bool}  as if the E16 sent it; test = measure even while another app holds the E16 (v49)",
+                         "GET /e16/latency": "turn -> main thread -> fader moving -> fader there -> ring sent: median / p95 / max ms, and the fader's step sequence (v49)",
+                         "POST /e16/latency/reset": "forget the measured turns (v49)",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
                          "POST /window": "{detached?: bool, top?: bool}  the mixer in its own window or in the menu bar; TOP keeps the window above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
@@ -174,10 +177,14 @@ final class Api {
             return json(["midi": midi, "master_trace_t_target_written": trace, "device_volume": Master.shared.deviceVolume().map { Double($0) } ?? -1,
                          "frames_t_gapms": fr.suffix(600).map { [$0.0.rounded(toPlaces: 4), $0.1.rounded(toPlaces: 2)] },
                          "cap_redraw_t": caps.suffix(1200).map { $0.rounded(toPlaces: 4) }, "smooth": summary])
+        case ("GET", "/e16/latency"):
+            return json(E16Probe.json)
+        case ("POST", "/e16/latency/reset"):
+            E16Probe.reset(); return json(["ok": true])
         case ("POST", "/e16/inject"):
             // v23: bytes as if the E16 sent them, e.g. {"bytes": [176, 1, 1]} = knob 1 one click clockwise
             guard let b = r.body["bytes"] as? [NSNumber], b.count >= 3 else { return fail("bytes: [status, data1, data2]") }
-            E16Link.shared.inject(b.map { UInt8(truncatingIfNeeded: $0.intValue) })
+            E16Link.shared.inject(b.map { UInt8(truncatingIfNeeded: $0.intValue) }, test: r.body["test"] as? Bool ?? false)
             return json(["ok": true, "target_db": Double(m.masterTarget()), "db": Double(Master.shared.dbValue()), "volume": Double(Master.shared.vol)])
         case ("POST", "/colour"):
             guard let q = r.body["app"] as? String else { return fail("app missing") }
