@@ -40,11 +40,11 @@ struct Stripe: View {
                 StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
                     .accessibilityIdentifier("plugin-open")
                 StripeIcon(symbol: "power", tint: u.bypass ? K.dim : .green, size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
-                HStack(spacing: 6) {
+                Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
                     Text("\(i.n)").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.dim)
                     Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.bypass ? K.dim : K.ink).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { m.toggleOpen(s, u) }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()) }.buttonStyle(.plain).help(u.open ? "Close \(u.short)" : "Open \(u.short)")
                 if !i.compact { SnapControls(u: u).frame(width: 190) }
                 HStack(spacing: 0) {
                     StripeIcon(symbol: "arrow.up", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)
