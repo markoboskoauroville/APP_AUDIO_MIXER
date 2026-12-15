@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 44
+let VERSION = 45
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -278,6 +278,7 @@ struct Root: View {
             Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
                 Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
             }
+            DefaultInMenu()
             DefaultOutMenu()
         }.fixedSize()
     }

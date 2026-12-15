@@ -209,6 +209,14 @@ final class Api {
             guard Outs.setDefault(d) else { return fail("the Mac refused that output", 500) }
             m.scan()
             return json(["ok": true, "default": d.name])
+        case ("GET", "/inputs"):
+            let i = Inputs.shared; i.refresh()
+            return json(["default": i.name(i.def), "inputs": i.list.map { ["name": $0.name, "uid": $0.uid, "default": $0.uid == i.def] as [String: Any] }])
+        case ("POST", "/input"):
+            let i = Inputs.shared; i.refresh()
+            guard let q = r.body["device"] as? String, let d = Outs.find(q, in: i.list) else { return fail("no such input; GET /inputs lists them", 404) }
+            guard i.setDefault(d) else { return fail("the Mac refused that input", 500) }
+            return json(["ok": true, "default": d.name])
         case ("POST", "/duck"):
             let pids = (r.body["except_pids"] as? [NSNumber] ?? []).map { pid_t($0.int32Value) }
             m.duck(db: (r.body["db"] as? NSNumber)?.floatValue, exceptPids: pids, exceptNames: r.body["except"] as? [String] ?? [],

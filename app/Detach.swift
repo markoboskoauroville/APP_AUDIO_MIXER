@@ -95,7 +95,19 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         guard let it = item else { return }
         let m = Mixer.shared; m.refreshOuts()
         let menu = NSMenu();
-        let head = NSMenuItem(title: "Output device", action: nil, keyEquivalent: ""); head.isEnabled = false; menu.addItem(head)
+        // v45: the input first, then the output (Marko, 15.12.2026)
+        let ins = Inputs.shared; ins.refresh()
+        let ih = NSMenuItem(title: "Input device", action: nil, keyEquivalent: ""); ih.isEnabled = false
+        ih.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil); menu.addItem(ih)
+        for d in ins.list {
+            let mi = NSMenuItem(title: d.name, action: #selector(pickInput(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = d.uid; mi.state = d.uid == ins.def ? .on : .off
+            menu.addItem(mi)
+        }
+        if ins.list.isEmpty { let n = NSMenuItem(title: "No input device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
+        menu.addItem(.separator())
+        let head = NSMenuItem(title: "Output device", action: nil, keyEquivalent: ""); head.isEnabled = false
+        head.image = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: nil); menu.addItem(head)
         for d in m.outs {
             let mi = NSMenuItem(title: d.name, action: #selector(pickOutput(_:)), keyEquivalent: "")
             mi.target = self; mi.representedObject = d.uid; mi.state = d.uid == m.defaultOut ? .on : .off
@@ -103,6 +115,11 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         }
         if m.outs.isEmpty { let n = NSMenuItem(title: "No output device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
         it.menu = menu; it.button?.performClick(nil); it.menu = nil      // menu only for this click, so the left click stays as it was
+    }
+    @objc func pickInput(_ s: NSMenuItem) {
+        let i = Inputs.shared; i.refresh()
+        guard let uid = s.representedObject as? String, let d = i.list.first(where: { $0.uid == uid }) else { return }
+        i.setDefault(d)
     }
     @objc func pickOutput(_ s: NSMenuItem) {
         let m = Mixer.shared; m.refreshOuts()

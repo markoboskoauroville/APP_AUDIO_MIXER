@@ -101,3 +101,81 @@ struct StripOutMenu: View {
         .help(own ? (there ? "\(s.name) plays to \(m.outName(s.outUID))." : "The device of \(s.name) is not connected: it plays to the default until it is back.") : "\(s.name) plays to the Mac's default output. Click to give it a device of its own.")
     }
 }
+
+// v45 (Marko, 15.12.2026): "it can change input device, default input device for the system ... now we are changing default
+// output, we are missing input, so one next to each other, first is input, then is output, and different icons before that."
+// The Mac's default input (System Settings > Sound > Input), listed and switched like the output; mic icon, left of the speaker.
+enum Ins {
+    private static func addr(_ sel: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: sel, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    }
+    private static func string(_ obj: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String {
+        var a = addr(sel); var v: Unmanaged<CFString>?; var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(obj, &a, 0, nil, &size, &v) == noErr, let s = v else { return "" }
+        return s.takeRetainedValue() as String
+    }
+    /// every device that can record, as System Settings lists them (this app's own private devices are not in the list)
+    static func all() -> [OutDev] {
+        var a = addr(kAudioHardwarePropertyDevices); var size: UInt32 = 0
+        let sysObj = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(sysObj, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(sysObj, &a, 0, nil, &size, &ids) == noErr else { return [] }
+        var out: [OutDev] = []
+        for d in ids {
+            var sa = addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput); var ss: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(d, &sa, 0, nil, &ss) == noErr, ss > 0 else { continue }
+            let uid = string(d, kAudioDevicePropertyDeviceUID), name = string(d, kAudioObjectPropertyName)
+            if uid.isEmpty || uid.hasPrefix("mantra.appmixer.") || uid.hasPrefix("CADefaultDeviceAggregate") { continue }
+            out.append(OutDev(id: d, uid: uid, name: name.isEmpty ? uid : name))
+        }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+    static func defaultUID() -> String {
+        var a = addr(kAudioHardwarePropertyDefaultInputDevice); var dev = AudioDeviceID(0); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &dev) == noErr, dev != 0 else { return "" }
+        return string(dev, kAudioDevicePropertyDeviceUID)
+    }
+    @discardableResult static func setDefault(_ d: OutDev) -> Bool {
+        var a = addr(kAudioHardwarePropertyDefaultInputDevice); var id = d.id
+        return AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &id) == noErr
+    }
+}
+
+/// the Mac's inputs and default input, kept fresh by CoreAudio listeners (a change in System Settings shows here at once)
+final class Inputs: ObservableObject {
+    static let shared = Inputs()
+    @Published var list: [OutDev] = []
+    @Published var def = ""
+    private init() {
+        refresh()
+        let sysObj = AudioObjectID(kAudioObjectSystemObject)
+        for sel in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDevices] {
+            var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectAddPropertyListenerBlock(sysObj, &a, DispatchQueue.main) { [weak self] _, _ in self?.refresh() }
+        }
+    }
+    func refresh() {
+        let l = Ins.all(); if l != list { list = l }
+        let d = Ins.defaultUID(); if d != def { def = d }
+    }
+    func name(_ uid: String) -> String { list.first { $0.uid == uid }?.name ?? (uid.isEmpty ? "none" : "not connected") }
+    @discardableResult func setDefault(_ d: OutDev) -> Bool { let ok = Ins.setDefault(d); DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.refresh() }; return ok }
+}
+
+/// in the header, left of the output: the Mac's default input, and a menu to switch it
+struct DefaultInMenu: View {
+    @ObservedObject var i = Inputs.shared
+    var body: some View {
+        Menu {
+            ForEach(i.list) { d in
+                Button { i.setDefault(d) } label: { if d.uid == i.def { Label(d.name, systemImage: "checkmark") } else { Text(d.name) } }
+            }
+            if i.list.isEmpty { Text("No input device") }
+        } label: {
+            Label(i.name(i.def), systemImage: "mic.fill").font(.system(size: 11, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("The Mac's sound input (the same as System Settings, Sound, Input): what apps record from.")
+    }
+}
