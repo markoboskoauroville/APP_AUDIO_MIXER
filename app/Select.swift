@@ -1,7 +1,7 @@
 // Select.swift (v47): a fader can be selected and moved with the keys or the mouse wheel.
 // Marko, 15.12.2026: "make in AAM a fader selectable. So if I click on any of the faders, they show outline, they are
 // selected. And then I can use my up and down arrow or scroll on the mouse to change volume."
-// A click on a strip (or its fader) selects it: an outline in its own colour. Up / Down = 0.5 dB a step, with Shift 3 dB;
+// A click on a strip (or its fader) selects it: an outline in its own colour. Up / Down = 0.5 dB a step, Shift jumps to the next dB mark (v48);
 // the mouse wheel moves it the same way (0.5 dB a notch, a trackpad in smaller steps). Escape or a click on an empty part of
 // the window clears the selection. While a fader is selected the wheel belongs to it, not to the scrolling of the strips.
 import SwiftUI
@@ -26,8 +26,8 @@ final class Selection: ObservableObject {
             switch e.type {
             case .keyDown:
                 switch e.keyCode {
-                case 126: self.nudge(sel, e.modifierFlags.contains(.shift) ? 3 : 0.5); return nil     // up
-                case 125: self.nudge(sel, e.modifierFlags.contains(.shift) ? -3 : -0.5); return nil   // down
+                case 126: if e.modifierFlags.contains(.shift) { self.jump(sel, up: true) } else { self.nudge(sel, 0.5) }; return nil     // up
+                case 125: if e.modifierFlags.contains(.shift) { self.jump(sel, up: false) } else { self.nudge(sel, -0.5) }; return nil   // down
                 case 53: self.clear(); return nil                                                    // escape
                 default: return e
                 }
@@ -43,6 +43,20 @@ final class Selection: ObservableObject {
         }
     }
 
+    /// v48 (Marko, 15.12.2026: "when I do shift up and down arrows it jumps exactly to these dB markings"): Shift + Up / Down
+    /// lands exactly on the next printed mark of the scale (+12, +6, 0, -6, -12, -24, -40, -inf)
+    private func jump(_ sel: String, up: Bool) {
+        let marks = FaderScale.db.marks.sorted()
+        let cur: Float
+        if sel == Master.id { cur = Master.shared.live.v }
+        else if let s = Mixer.shared.strips.first(where: { $0.id == sel }) { cur = s.db } else { id = nil; return }
+        let target = up ? (marks.first { $0 > cur + 0.05 } ?? marks.last!) : (marks.last { $0 < cur - 0.05 } ?? marks.first!)
+        set(sel, target)
+    }
+    private func set(_ sel: String, _ v: Float) {
+        if sel == Master.id { Master.shared.set(db: v) }
+        else if let s = Mixer.shared.strips.first(where: { $0.id == sel }) { let m = Mixer.shared; m.stopGlide(s); m.set(s, db: v) }
+    }
     private func nudge(_ sel: String, _ d: Float) {
         if sel == Master.id {
             let ms = Master.shared; ms.set(db: max(-60, min(12, ms.live.v + d)))
