@@ -1,0 +1,67 @@
+// Select.swift (v47): a fader can be selected and moved with the keys or the mouse wheel.
+// Marko, 15.12.2026: "make in AAM a fader selectable. So if I click on any of the faders, they show outline, they are
+// selected. And then I can use my up and down arrow or scroll on the mouse to change volume."
+// A click on a strip (or its fader) selects it: an outline in its own colour. Up / Down = 0.5 dB a step, with Shift 3 dB;
+// the mouse wheel moves it the same way (0.5 dB a notch, a trackpad in smaller steps). Escape or a click on an empty part of
+// the window clears the selection. While a fader is selected the wheel belongs to it, not to the scrolling of the strips.
+import SwiftUI
+import AppKit
+
+final class Selection: ObservableObject {
+    static let shared = Selection()
+    @Published var id: String? = nil              // a strip's id, or Master.id
+    private var monitor: Any?
+    private var wheelRest: CGFloat = 0
+
+    func toggle(_ x: String) { id = x }
+    func clear() { id = nil }
+
+    func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] e in
+            guard let self, let sel = self.id else { return e }
+            // only in this app's own mixer window or panel, never while typing in a text field
+            if let r = e.window?.firstResponder, r is NSTextView { return e }
+            if e.window?.identifier?.rawValue == "aam.processing" { return e }
+            switch e.type {
+            case .keyDown:
+                switch e.keyCode {
+                case 126: self.nudge(sel, e.modifierFlags.contains(.shift) ? 3 : 0.5); return nil     // up
+                case 125: self.nudge(sel, e.modifierFlags.contains(.shift) ? -3 : -0.5); return nil   // down
+                case 53: self.clear(); return nil                                                    // escape
+                default: return e
+                }
+            case .scrollWheel:
+                let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / 10 : e.scrollingDeltaY
+                let v = (e.isDirectionInvertedFromDevice ? -dy : dy)
+                self.wheelRest += v
+                let steps = (self.wheelRest).rounded(.towardZero)
+                if steps != 0 { self.wheelRest -= steps; self.nudge(sel, Float(steps) * 0.5) }
+                return nil
+            default: return e
+            }
+        }
+    }
+
+    private func nudge(_ sel: String, _ d: Float) {
+        if sel == Master.id {
+            let ms = Master.shared; ms.set(db: max(-60, min(12, ms.live.v + d)))
+        } else if let s = Mixer.shared.strips.first(where: { $0.id == sel }) {
+            let m = Mixer.shared; m.stopGlide(s); m.set(s, db: max(-60, min(12, (s.db <= -59.9 && d > 0 ? -60 : s.db) + d)))
+        } else { id = nil }       // that app has gone
+    }
+}
+
+/// the outline of the selected strip, and the click that selects
+struct Selectable: ViewModifier {
+    let id: String
+    let tint: Color
+    @ObservedObject var sel = Selection.shared
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(sel.id == id ? tint : .clear, lineWidth: 2).shadow(color: sel.id == id ? tint.opacity(0.6) : .clear, radius: 4).allowsHitTesting(false))
+            .simultaneousGesture(TapGesture().onEnded { sel.toggle(id) })
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if sel.id != id { sel.toggle(id) } })
+    }
+}
+extension View { func selectable(_ id: String, tint: Color) -> some View { modifier(Selectable(id: id, tint: tint)) } }

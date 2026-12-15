@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 46
+let VERSION = 47
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -113,6 +113,7 @@ struct FaderScale {
 struct Fader: View {
     @Binding var db: Float
     @State private var lastTap = Date.distantPast
+    @State private var dragging = false          // v47: while the hand is on the fader, the mark it passes lights up
     let tint: Color
     let scale: FaderScale
     /// v26: when given, the cap watches this value on its own (only the cap redraws while it moves)
@@ -145,10 +146,17 @@ struct Fader: View {
                 RoundedRectangle(cornerRadius: 2.5).fill(K.well).overlay(RoundedRectangle(cornerRadius: 2.5).stroke(K.line, lineWidth: 1)).frame(width: 5).frame(maxHeight: .infinity).padding(.vertical, 17).offset(x: 15)
                 ForEach(sc.marks, id: \.self) { m in
                     let strong = sc.strong == m
+                    // v47 (Marko, 15.12.2026: "while I'm dragging my faders ... any dB level I'm passing by light up when I'm on
+                    // it"): the mark within about 3 pt of the cap lights in the strip's colour, bigger and glowing, and fades out
+                    let on = dragging && abs(sc.pos(db) - sc.pos(m)) * h < 3.5
                     HStack(spacing: 2) {
-                        Rectangle().fill(strong ? K.accent : K.dim.opacity(0.7)).frame(width: strong ? 8 : 5, height: 1)
-                        if let t = sc.label?(m) { Text(t).font(K.val(strong ? 11 : 10)).foregroundStyle(strong ? K.accent : K.dim).fixedSize() }
-                    }.offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - 5)
+                        Rectangle().fill(on ? tint : (strong ? K.accent : K.dim.opacity(0.7))).frame(width: on ? 10 : (strong ? 8 : 5), height: on ? 2 : 1)
+                        if let t = sc.label?(m) {
+                            Text(t).font(K.val(on ? 13 : (strong ? 11 : 10))).foregroundStyle(on ? Color.white : (strong ? K.accent : K.dim)).fixedSize()
+                                .shadow(color: on ? tint.opacity(0.95) : .clear, radius: on ? 5 : 0)
+                        }
+                    }.offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - (on ? 6 : 5))
+                    .animation(.easeOut(duration: on ? 0.05 : 0.35), value: on)
                 }
                 if let live {
                     FaderCap(live: live, h: h, tint: tint, pos: sc.pos).offset(x: 2)
@@ -160,10 +168,12 @@ struct Fader: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { e in
+                    if !dragging { dragging = true }
                     let p = max(0, min(1, 1 - (e.location.y - 17) / h))
                     db = max(sc.lo, min(sc.hi, sc.val(p)))
                 }
                 .onEnded { e in                                   // a double click puts the fader back home (0 dB)
+                    dragging = false
                     guard abs(e.translation.height) < 3, abs(e.translation.width) < 3, let home = sc.home else { return }
                     if Date().timeIntervalSince(lastTap) < 0.4 { db = home; lastTap = .distantPast } else { lastTap = Date() }
                 })
@@ -230,6 +240,7 @@ struct StripView: View {
         }
         .padding(.vertical, 10).frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2) } }
+        .selectable(s.id, tint: tint)                 // v47: click = selected, arrows and wheel move it
     }
 }
 
@@ -348,6 +359,7 @@ struct Root: View {
                             }
                         }
                     }.frame(height: max(260, g.size.height))
+                    .background(Color.black.opacity(0.001).onTapGesture { Selection.shared.clear() })   // v47: a click on empty space clears
                 }
             }.frame(maxHeight: .infinity)
         }
@@ -357,6 +369,7 @@ struct Root: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
+        Selection.shared.install()                    // v47: arrows and wheel move the selected fader
         // v36: MASTER's colour was a salmon [127, 70, 70] from an earlier pick; it goes back to the role model's deliberate off-white, once
         if !UserDefaults.standard.bool(forKey: "v36.masterColour") {
             if (UserDefaults.standard.array(forKey: "colour.master") as? [Int]) == [127, 70, 70] { UserDefaults.standard.removeObject(forKey: "colour.master") }
@@ -442,6 +455,7 @@ struct MasterStrip: View {
         .padding(.vertical, 10).frame(width: 112)
         .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint.opacity(0.35), lineWidth: 1))
+        .selectable(Master.id, tint: tint)            // v47
     }
 }
 

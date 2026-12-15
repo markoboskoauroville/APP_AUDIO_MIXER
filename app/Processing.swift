@@ -101,6 +101,8 @@ final class ProcessingWindow {
         if let w = window { w.contentView = NSHostingView(rootView: ProcessingView()); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.title = "Other audio processing"; w.isReleasedWhenClosed = false; w.level = .floating
+        w.identifier = NSUserInterfaceItemIdentifier("aam.processing")
+        w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true        // one title only: the view draws its own
         w.contentView = NSHostingView(rootView: ProcessingView()); w.center()
         window = w; w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
