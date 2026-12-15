@@ -78,6 +78,8 @@ struct DefaultOutMenu: View {
         }
         .menuStyle(.borderlessButton).fixedSize()
         .help("The Mac's sound output (the same as System Settings, Sound). Every channel without a device of its own plays here.")
+        .overlay(alignment: .bottom) { HairlineView(meter: OutputLevel.shared.meter).offset(y: 4) }      // v46: TTT's hairline under the name
+        .onAppear { OutputLevel.shared.appear() }.onDisappear { OutputLevel.shared.disappear() }
     }
 }
 
@@ -177,5 +179,8 @@ struct DefaultInMenu: View {
         }
         .menuStyle(.borderlessButton).fixedSize()
         .help("The Mac's sound input (the same as System Settings, Sound, Input): what apps record from.")
+        .overlay(alignment: .bottom) { HairlineView(meter: InputLevel.shared.meter).offset(y: 4) }       // v46: TTT's hairline under the name
+        .onAppear { InputLevel.shared.appear() }.onDisappear { InputLevel.shared.disappear() }
+        .onChange(of: i.def) { _, uid in InputLevel.shared.deviceChanged(uid) }
     }
 }

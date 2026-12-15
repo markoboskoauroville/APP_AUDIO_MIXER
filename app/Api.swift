@@ -240,6 +240,8 @@ final class Api {
             }
             return json(["ok": true, "app": strip(s)])
         case ("POST", "/takeover"): return json(["ok": true, "did": m.takeOver()])
+        case ("GET", "/processing"): return json(["others": m.rivalsNow().map { ["id": $0.id, "name": $0.name, "detail": $0.detail] }])
+        case ("POST", "/processing/window"): DispatchQueue.main.async { ProcessingWindow.shared.show() }; return json(["ok": true])
         default: return fail("unknown route; GET / lists them", 404)
         }
     }

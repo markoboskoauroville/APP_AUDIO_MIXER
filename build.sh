@@ -31,6 +31,7 @@ cat > "$APP/Contents/Info.plist" <<PL
 <key>CFBundleVersion</key><string>$V</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Application Audio Mixer shows the level of the Mac's sound input on a thin meter under its name. Nothing is recorded or stored.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Application Audio Mixer sets the level of each app that makes sound and shows it on a meter.</string>
 </dict></plist>
 PL

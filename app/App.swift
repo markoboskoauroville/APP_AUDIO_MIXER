@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 45
+let VERSION = 46
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -196,6 +196,7 @@ struct FaderCap: View {
 
 struct StripView: View {
     @ObservedObject var s: Strip
+    var width: CGFloat = 112                    // v46: the strips share the window's width
     @ObservedObject var m = Mixer.shared
     @State private var picking = false
     var body: some View {
@@ -227,7 +228,7 @@ struct StripView: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
         }
-        .padding(.vertical, 10).frame(width: 112).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
+        .padding(.vertical, 10).frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2) } }
     }
 }
@@ -284,7 +285,7 @@ struct Root: View {
     }
     var actions: some View {
         HStack(spacing: 12) {
-            Button("Close all other audio processing") { m.takeOver() }.controlSize(.small).help("Quits SoundSource and other per-app sound processors, so this mixer alone controls the output")
+            Button("Close other audio processing…") { ProcessingWindow.shared.show() }.controlSize(.small).help("Lists the other apps and helpers that process sound; tick the ones to close")
             Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
         }.fixedSize()
     }
@@ -325,20 +326,29 @@ struct Root: View {
             if !m.permission.isEmpty { Text(m.permission).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(K.well) }
             // v21: MASTER first on the left, then a wider gap and a hairline, then the apps (they scroll, MASTER stays)
             // v39: the header above stays pinned; only this area scrolls (down when the window is low, sideways for the apps)
-            ScrollView(.vertical) {
-                HStack(spacing: 0) {
-                    MasterStrip().padding(.leading, 10).padding(.vertical, 10)
-                    Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
-                    if m.strips.isEmpty {
-                        Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 6) {
-                                ForEach(m.strips) { s in StripView(s: s) }
-                            }.padding(.vertical, 10).padding(.trailing, 10)
+            // v46 (Marko, 15.12.2026: "make all the faders resizable. If I'm resizing in any direction my UI, the faders should
+            // fit the available space"): the strips take the window's height (faders grow and shrink with it, down to 260 pt, below
+            // that the area scrolls) and share its width (each strip from 112 to 220 pt; narrower than that, the apps scroll sideways)
+            GeometryReader { g in
+                let n = CGFloat(max(1, m.strips.count))
+                let room = g.size.width - (10 + 112 + 19) - 10 - 6 * (n - 1)
+                let w = max(112, min(220, floor(room / n)))
+                ScrollView(.vertical) {
+                    HStack(spacing: 0) {
+                        MasterStrip().padding(.leading, 10).padding(.vertical, 10)
+                        Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
+                        if m.strips.isEmpty {
+                            Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 6) {
+                                    ForEach(m.strips) { s in StripView(s: s, width: w) }
+                                }.padding(.vertical, 10).padding(.trailing, 10)
+                                .frame(minHeight: max(260, g.size.height))
+                            }
                         }
-                    }
-                }.frame(minHeight: 340)
+                    }.frame(height: max(260, g.size.height))
+                }
             }.frame(maxHeight: .infinity)
         }
         .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 300, alignment: .top)
