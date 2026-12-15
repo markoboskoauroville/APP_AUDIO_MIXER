@@ -263,5 +263,6 @@ extension Mixer {
     }
     func showRack(_ s: Strip) {
         panelStrip = s; UserDefaults.standard.set(s.id, forKey: "panelStrip"); drawerOpen = true
+        if !Shell.shared.shown { Shell.shared.showWindow() }
     }
 }

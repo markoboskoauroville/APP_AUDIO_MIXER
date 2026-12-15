@@ -134,7 +134,7 @@ final class Api {
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50)",
                          "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
-                         "GET /status": "version, duck state, permission text, window {detached, top}, master, e16",
+                         "GET /status": "version, duck state, permission text, window {shown, top}, master, e16",
                          "POST /master": "{db?: -60 (-inf) ... +12, volume?: 0...1, mute?: bool}  MASTER as a dB fader (v33): up to 0 dB the Mac's volume (0 dB = 100 %), above 0 dB the volume stays at 100 % and every app gets the extra gain",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
                          "POST /e16": "{brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
@@ -142,11 +142,11 @@ final class Api {
                          "GET /e16/latency": "turn -> main thread -> fader moving -> fader there -> ring sent: median / p95 / max ms, and the fader's step sequence (v49)",
                          "POST /e16/latency/reset": "forget the measured turns (v49)",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
-                         "POST /window": "{detached?: bool, top?: bool}  the mixer in its own window or in the menu bar; TOP keeps the window above all"])
+                         "POST /window": "{shown?: bool, top?: bool}  the mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
-                         "window": ["detached": Shell.shared.detached, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
+                         "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
                          "master": Master.shared.json, "e16": e16Summary(),
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit]])
         case ("POST", "/master"):
@@ -215,9 +215,9 @@ final class Api {
             return json(["ok": true, "app": id, "colour": m.rgb7(id), "colour_custom": m.custom(id)])
         case ("POST", "/window"):
             let sh = Shell.shared
-            if let d = r.body["detached"] as? Bool { if d { sh.detach() } else { sh.attach(showPanel: false) } }
+            if let d = r.body["shown"] as? Bool { if d { sh.showWindow() } else { sh.hide() } }
             if let t = r.body["top"] as? Bool { sh.setOnTop(t) }
-            return json(["ok": true, "detached": sh.detached, "top": sh.onTop])
+            return json(["ok": true, "shown": sh.shown, "top": sh.onTop])
         case ("POST", "/set"):
             guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
             m.set(s, db: (r.body["db"] as? NSNumber)?.floatValue, mute: r.body["mute"] as? Bool)

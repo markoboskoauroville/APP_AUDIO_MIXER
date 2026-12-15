@@ -68,6 +68,12 @@ var f: Float = 1, steps = 0
 while f > 0 { let n = Fade.next(f, to: 0, frames: 64, rate: 48000); yes(n < f && f - n < 0.07, "fade goes down in small steps"); f = n; steps += 1 }
 eq(steps, 15, "the fade takes 20 ms")
 
+eq(IconClick.act(shown: false, minimized: false, here: false, active: false), .show, "icon: closed -> shown")
+eq(IconClick.act(shown: true, minimized: false, here: true, active: true), .hide, "icon: in front -> put away")
+eq(IconClick.act(shown: true, minimized: false, here: true, active: false), .show, "icon: behind another app -> in front")
+eq(IconClick.act(shown: true, minimized: false, here: false, active: true), .show, "icon: in another Space -> here")
+eq(IconClick.act(shown: false, minimized: true, here: true, active: true), .show, "icon: minimized -> back")
+
 let k = Bar.knob(track: 400, part: 0.5, value: 1)
 eq(k.at + k.long, 400, "knob at the end")
 eq(Bar.knob(track: 400, part: 0.01, value: 0).long, 36, "never too small to grab")

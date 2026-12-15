@@ -1,31 +1,25 @@
-// Detach.swift (v17). Marko, 12.12.2026: "I want to be able to detach it from the menu bar. Also, give it a color. It should be
-// an orange color, the icon ... These are the tasks to be able to detach it and use it independently as a mixer."
-// The mixer is ONE view (Root) with two homes: the panel under the menu-bar icon (NSPopover) and its own window. Detach (the
-// button in the panel, or dragging the panel away) moves it into the window; "Attach to menu bar" (or the window's red close
-// circle) puts it back. The window is a standard macOS window: movable, resizable, its frame (size, place, screen) kept by
-// AppKit's frame autosave; TOP keeps it above every window. Detached at quit = detached at the next start, at the same place.
-// While detached a click on the menu-bar icon brings the window to the front.
+// Detach.swift: the mixer's window and its menu-bar icon. v17 to v49 had two homes for the mixer, a panel hanging from the icon
+// and a window; v50 has one. Marko, 15.12.2026: "when I click on the icon on the menu bar for AAM, it should be released, normal
+// app, not attached to the icon, please."
+// The window is a standard macOS window: movable, resizable, minimize and close, its place and size kept. While it is open the app
+// is in the Dock and in Cmd+Tab; closed, only the icon is left and the sound goes on. A click on the icon shows the window, in the
+// Space he is in; a click while it is in front puts it away. Right click: the devices, Show mixer, update, Quit.
 import SwiftUI
 import AppKit
-import Combine
 
-final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelegate {
+final class Shell: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = Shell()
     static let title = "AAM"
     static let frameName = "AAM.window"
     static let windowID = "aam.window"
     static let orange = NSColor(srgbRed: 0.910, green: 0.627, blue: 0.478, alpha: 1)   // v38: COPPER #e8a07a (Marko 14.12.2026: "It should be copper")
 
-    @Published private(set) var detached: Bool
     @Published private(set) var onTop: Bool
     var item: NSStatusItem?
-    let pop = NSPopover()
     private(set) var window: NSWindow?
-    private var subs = Set<AnyCancellable>()
 
     override init() {
         let d = UserDefaults.standard
-        _detached = Published(initialValue: d.object(forKey: "detached") as? Bool ?? true)   // until v16 the app opened its window at every start
         _onTop = Published(initialValue: d.bool(forKey: "onTop"))
         super.init()
     }
@@ -38,19 +32,9 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         it.button?.target = self; it.button?.action = #selector(click)
         it.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item = it
-        pop.behavior = .transient
-        pop.delegate = self
-        pop.contentViewController = NSHostingController(rootView: Root(inWindow: false).frame(width: 720, height: 520))
-        // the plugin drawer lives in the window: asked for while attached (a strip's effect, the panel button, the API),
-        // the mixer detaches so the plugin has room
-        Mixer.shared.$drawerOpen.receive(on: DispatchQueue.main).sink { [weak self] open in
-            guard let self, open, !self.detached else { return }
-            self.detach()
-        }.store(in: &subs)
-        if detached {
-            if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }     // v50: the plugin side as it was
-            showWindow()
-        }
+        if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }     // v50: the plugin side as it was
+        // open when it was open; the first start of v50 shows it (v49 kept "detached")
+        if UserDefaults.standard.object(forKey: "windowOpen") as? Bool ?? true { showWindow() } else { NSApp.setActivationPolicy(.accessory) }
     }
 
     /// the menu-bar icon in orange (not a template image: a template is drawn black or white by the system). v26 (Marko,
@@ -88,11 +72,16 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         // v32 (Marko, 14.12.2026: "right-mouse-button on the icon on a menu bar, open all the available output devices"): a right
         // click (or Control-click) lists every output device; the tick is the Mac's default output, the same one the header menu sets
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || (e.type == .leftMouseUp && e.modifierFlags.contains(.control)) { showOutputMenu(); return }
-        // v19: after the status item's own mouse tracking, else a minimized window stayed in the Dock (seen on v18)
-        if detached { DispatchQueue.main.async { self.showWindow() }; return }
-        guard let b = item?.button else { return }
-        if pop.isShown { pop.performClose(nil) } else { pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true) }
+        DispatchQueue.main.async { self.iconClicked() }      // after the status item's own mouse tracking (v19)
     }
+    /// in front, here and in use: put away. Anything else (closed, minimized, behind another app, in another Space): bring it here
+    func iconClicked() {
+        let w = window
+        let a = IconClick.act(shown: w?.isVisible ?? false, minimized: w?.isMiniaturized ?? false, here: w?.isOnActiveSpace ?? false, active: NSApp.isActive)
+        if a == .hide { hide() } else { showWindow() }
+    }
+    var shown: Bool { (window?.isVisible ?? false) || (window?.isMiniaturized ?? false) }
+    private func keepOpen(_ on: Bool) { UserDefaults.standard.set(on, forKey: "windowOpen") }
 
     /// the menu is built fresh from CoreAudio each time it opens; a device unplugged meanwhile makes setDefault fail, nothing else
     func showOutputMenu() {
@@ -118,8 +107,15 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
             menu.addItem(mi)
         }
         if m.outs.isEmpty { let n = NSMenuItem(title: "No output device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
+        menu.addItem(.separator())
+        for (t, a) in [("Show mixer", #selector(showFromMenu)), ("Check for an update", #selector(updateFromMenu)), ("Quit AAM", #selector(quitFromMenu))] {
+            let mi = NSMenuItem(title: t, action: a, keyEquivalent: ""); mi.target = self; menu.addItem(mi)
+        }
         it.menu = menu; it.button?.performClick(nil); it.menu = nil      // menu only for this click, so the left click stays as it was
     }
+    @objc func showFromMenu() { showWindow() }
+    @objc func updateFromMenu() { Updater.checkAtStart(delay: 0, manual: true) }
+    @objc func quitFromMenu() { NSApp.terminate(nil) }
     @objc func pickInput(_ s: NSMenuItem) {
         let i = Inputs.shared; i.refresh()
         guard let uid = s.representedObject as? String, let d = i.list.first(where: { $0.uid == uid }) else { return }
@@ -131,22 +127,13 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         m.setDefaultOut(d)
     }
 
-    private func setDetached(_ on: Bool) { detached = on; UserDefaults.standard.set(on, forKey: "detached") }
-
-    func detach() {
-        if pop.isShown { pop.performClose(nil) }
-        setDetached(true)
-        showWindow()
-    }
-
-    /// back into the menu bar; `showPanel` drops the panel at once so the mixer does not seem gone
-    func attach(showPanel: Bool = true) {
-        setDetached(false)
-        if let w = window { w.saveFrame(usingName: Shell.frameName); Shell.keepFrame(w); w.orderOut(nil) }
-        guard showPanel, let b = item?.button else { return }
-        DispatchQueue.main.async {
-            self.pop.show(relativeTo: b.bounds, of: b, preferredEdge: .minY); NSApp.activate(ignoringOtherApps: true)
-        }
+    /// the window away, the icon stays, the sound goes on; out of the Dock and Cmd+Tab until it is shown again
+    func hide() {
+        guard let w = window else { return }
+        Shell.keepFrame(w); keepOpen(false)
+        w.orderOut(nil)
+        InputLevel.shared.shown(false)                                 // nobody looks at the meter: the microphone is let go
+        if !Bench.on { NSApp.setActivationPolicy(.accessory) }
     }
 
     func setOnTop(_ on: Bool) {
@@ -157,16 +144,19 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
 
     func showWindow() {
         let w = makeWindow()
+        keepOpen(true); InputLevel.shared.shown(true)
+        if Bench.on { w.orderBack(nil); return }
         w.level = onTop ? .floating : .normal
-        NSApp.activate(ignoringOtherApps: true)
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         if w.isMiniaturized { w.deminiaturize(nil) }
-        w.makeKeyAndOrderFront(nil)
+        w.makeKeyAndOrderFront(nil)                                    // .moveToActiveSpace: it comes to him, he is not taken to it
+        NSApp.activate(ignoringOtherApps: true)
         enforceOneTitle(); DispatchQueue.main.async { self.enforceOneTitle() }
     }
 
     private func makeWindow() -> NSWindow {
         if let w = window { return w }
-        let hc = NSHostingController(rootView: Root(inWindow: true))
+        let hc = NSHostingController(rootView: Root())
         hc.sizingOptions = []                                          // the content never dictates the window's size
         let w = (Bench.on ? BenchWindow.self : NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -181,7 +171,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         NotificationCenter.default.addObserver(forName: .skinChanged, object: nil, queue: .main) { [weak w] _ in w?.backgroundColor = SkinStore.shared.skin.windowNSColor }
         w.contentMinSize = Shell.minContent
         w.isReleasedWhenClosed = false
-        w.collectionBehavior.insert(.fullScreenAuxiliary)
+        w.collectionBehavior.insert(.fullScreenAuxiliary); w.collectionBehavior.insert(.moveToActiveSpace)
         w.delegate = self
         if !w.setFrameUsingName(Shell.frameName) { w.center() }       // size, place and screen as they were
         // v31: AppKit's autosave matches the saved screen by its visible frame; when that differs at start (seen 13.12.2026 with
@@ -204,42 +194,8 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         }
     }
 
-    // MARK: NSPopoverDelegate: dragging the panel away from the menu bar detaches it into the window
-    func popoverShouldDetach(_ p: NSPopover) -> Bool { true }
-    func detachableWindow(for p: NSPopover) -> NSWindow? {
-        setDetached(true)
-        let w = makeWindow()
-        w.level = onTop ? .floating : .normal
-        DispatchQueue.main.async { self.enforceOneTitle() }
-        return w
-    }
-    func popoverDidDetach(_ p: NSPopover) { setDetached(true); DispatchQueue.main.async { self.enforceOneTitle() } }
-    /// the panel closed in the middle of a drag-out: the window that follows the pointer comes forward
-    func popoverDidClose(_ n: Notification) { if dragging { dragging = false; showWindow() } }
-
-    // MARK: v19 drag-out. AppKit's own popover detach never started on the SwiftUI panel (v18: dragging its background only
-    // closed it), so the title "AAM" is a grip: dragged more than 6 pt, the window appears under the pointer and follows it;
-    // let go = detached. In the window the same grip moves the window.
-    private var dragging = false
-    private let grab = NSPoint(x: 40, y: 50)                      // where the pointer holds the window, from its top left
-    func beginDragOut(at p: NSPoint) {
-        dragging = true
-        setDetached(true)
-        let w = makeWindow()
-        w.level = onTop ? .floating : .normal
-        w.setFrameTopLeftPoint(NSPoint(x: p.x - grab.x, y: p.y + grab.y))
-        w.orderFront(nil); enforceOneTitle()
-    }
-    func dragOut(to p: NSPoint) { window?.setFrameTopLeftPoint(NSPoint(x: p.x - grab.x, y: p.y + grab.y)) }
-    func endDragOut() {
-        dragging = false
-        if pop.isShown { pop.performClose(nil) }
-        showWindow()
-        window?.saveFrame(usingName: Shell.frameName)
-    }
-
     // MARK: NSWindowDelegate
-    func windowShouldClose(_ s: NSWindow) -> Bool { attach(showPanel: false); return false }   // red circle = back to the menu bar
+    func windowShouldClose(_ s: NSWindow) -> Bool { hide(); return false }   // closed = put away; the mixing goes on
     func windowDidBecomeKey(_ n: Notification) { enforceOneTitle() }
     func windowDidResignKey(_ n: Notification) { enforceOneTitle() }
     func windowDidResize(_ n: Notification) { enforceOneTitle(); enforceMinSize(n) }
@@ -259,7 +215,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     func windowDidEnterFullScreen(_ n: Notification) { enforceOneTitle() }
     func windowDidExitFullScreen(_ n: Notification) { enforceOneTitle() }
 
-    func willQuit() { if detached, let w = window { w.saveFrame(usingName: Shell.frameName); Shell.keepFrame(w) } }
+    func willQuit() { if let w = window { w.saveFrame(usingName: Shell.frameName); Shell.keepFrame(w) } }
     // v31: the window's frame kept by AAM (preference windowFrame), restored only if it lies on a screen that is there now
     static func keepFrame(_ w: NSWindow) { UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: "windowFrame") }
     /// v39: never smaller than this (the header, a pinned second row and two whole strips); the bug of v38 was a 361x299 window
@@ -340,30 +296,15 @@ struct TopButton: View {
     }
 }
 
-/// the grip under the title "AAM": drag it away from the menu bar to detach; in the window it moves the window
+/// the grip under the title "AAM": it moves the window
 struct DragOut: NSViewRepresentable {
     let tip: String
     func makeNSView(context: Context) -> DragOutView { let v = DragOutView(); v.toolTip = tip; return v }
     func updateNSView(_ v: DragOutView, context: Context) { v.toolTip = tip }
 }
 final class DragOutView: NSView {
-    private var start: NSPoint?
-    private var moving = false
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
-    override func mouseDown(with e: NSEvent) {
-        if let w = window, w.identifier?.rawValue == Shell.windowID { w.performDrag(with: e); return }
-        start = NSEvent.mouseLocation; moving = false
-    }
-    override func mouseDragged(with e: NSEvent) {
-        guard let s = start else { return }
-        let p = NSEvent.mouseLocation
-        if !moving, hypot(p.x - s.x, p.y - s.y) > 6 { moving = true; NSCursor.closedHand.set(); Shell.shared.beginDragOut(at: p) }
-        if moving { Shell.shared.dragOut(to: p) }
-    }
-    override func mouseUp(with e: NSEvent) {
-        if moving { Shell.shared.endDragOut() }
-        start = nil; moving = false
-    }
+    override func mouseDown(with e: NSEvent) { window?.performDrag(with: e) }
 }

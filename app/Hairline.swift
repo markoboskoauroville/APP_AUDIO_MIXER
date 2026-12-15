@@ -80,6 +80,8 @@ final class InputLevel {
 
     func appear() { users += 1; if users == 1 { begin() } }
     func disappear() { users = max(0, users - 1); if users == 0 { end() } }
+    /// v50: the window put away or shown again
+    func shown(_ on: Bool) { guard users > 0 else { return }; if on { if engine == nil { begin() } } else { end(keepUsers: true) } }
     /// the default input changed: listen to the new one
     func deviceChanged(_ uid: String) { guard uid != device else { return }; device = uid; if users > 0 { end(keepUsers: true); begin() } }
 

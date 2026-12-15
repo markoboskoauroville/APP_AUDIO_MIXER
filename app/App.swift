@@ -244,17 +244,14 @@ struct StripView: View {
     }
 }
 
-/// The one mixer view (v17): the same Root is the panel under the menu-bar icon (inWindow false) and the detached window
-/// (inWindow true, with the plugin drawer). Never a second copy.
+/// The one mixer view: the mixer, and beside it the plugin side when it is open.
 struct Root: View {
     @ObservedObject var skins = SkinStore.shared
     @ObservedObject var m = Mixer.shared
-    @ObservedObject var shell = Shell.shared
     @ObservedObject var split = SplitStore.shared
-    var inWindow = true
     var body: some View {
         GeometryReader { g in
-            let open = inWindow && m.drawerOpen
+            let open = m.drawerOpen
             let mix = open ? Split.mixer(wish: split.wish, window: g.size.width) : g.size.width
             HStack(spacing: 0) {
                 main.frame(width: mix)
@@ -264,7 +261,7 @@ struct Root: View {
                 }
             }.frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         }.id(skins.id).background(SkinBackdrop()).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
-        .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.makeRoom() } } }
+        .onChange(of: m.drawerOpen) { _ in DispatchQueue.main.async { m.makeRoom() } }
     }
     // the header in four groups (v18), each laid out at its full width
     var title: some View {
@@ -278,14 +275,13 @@ struct Root: View {
                 .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
-                if !inWindow { Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(K.dim) }
                 Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
                 Text(Shell.title).font(K.cond(26)).tracking(0.5)
                 Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
                 Text("v\(VERSION)").font(K.cond(13)).foregroundStyle(K.dim)
             }
             .padding(.horizontal, 4).padding(.vertical, 3)
-            .overlay(DragOut(tip: inWindow ? "\(APP_NAME). Drag to move the window." : "\(APP_NAME). Drag away from the menu bar to detach."))
+            .overlay(DragOut(tip: "\(APP_NAME). Drag to move the window."))
             if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(K.val(15)).tracking(0.5).foregroundStyle(K.accent2) }
         }.fixedSize()
     }
@@ -308,17 +304,10 @@ struct Root: View {
     }
     var icons: some View {
         HStack(spacing: 8) {
-            // the plugin drawer needs the window: from the menu-bar panel this button detaches and opens it
-            HeadIcon(symbol: "sidebar.right", tint: inWindow && m.drawerOpen ? K.accent : .white,
-                     help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { if inWindow { m.drawerOpen.toggle() } else { m.drawerOpen = true } }
-            if inWindow {
-                TopButton()
-                SkinButton()
-                HeadIcon(symbol: "menubar.arrow.up.rectangle", help: "Attach to menu bar", id: "attach") { shell.attach() }
-            } else {
-                SkinButton()
-                HeadIcon(symbol: "macwindow.on.rectangle", help: "Detach: the mixer in its own window", id: "detach") { shell.detach() }
-            }
+            HeadIcon(symbol: "sidebar.right", tint: m.drawerOpen ? K.accent : .white,
+                     help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { m.drawerOpen.toggle() }
+            TopButton()
+            SkinButton()
             GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }.pressHover()
             QuitX().pressHover()
         }.fixedSize()
@@ -387,7 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     /// a click on the Dock icon shows the mixer's window, as the window of v16 did
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { Shell.shared.detach() }
+        if !hasVisibleWindows { Shell.shared.showWindow() }
         return true
     }
     func applicationWillTerminate(_ n: Notification) { if Bench.on { return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
@@ -396,12 +385,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main struct AppAudioMixer: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var d
-    // v17: no SwiftUI window; the one window is Shell's (detached mixer), the panel is the menu-bar popover
+    // v17: no SwiftUI window; the one window is Shell's
     // v20: the Settings scene's own "Settings…" (⌘,) opened an empty window; it now opens the mixer's window, whose gear holds
     // the app's settings (Check for an update, Uninstall). No empty window anywhere.
     var body: some Scene {
         Settings { EmptyView() }
-            .commands { CommandGroup(replacing: .appSettings) { Button("Settings…") { Shell.shared.detach() }.keyboardShortcut(",") } }
+            .commands { CommandGroup(replacing: .appSettings) { Button("Settings…") { Shell.shared.showWindow() }.keyboardShortcut(",") } }
     }
 }
 

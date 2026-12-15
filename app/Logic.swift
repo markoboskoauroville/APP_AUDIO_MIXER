@@ -55,6 +55,12 @@ enum Fade {
     }
 }
 
+/// a click on the menu-bar icon
+enum IconClick {
+    enum Act { case show, hide }
+    static func act(shown: Bool, minimized: Bool, here: Bool, active: Bool) -> Act { shown && !minimized && here && active ? .hide : .show }
+}
+
 /// the divider between the mixer and the plugin side
 enum Split {
     static let handle: CGFloat = 11

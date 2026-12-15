@@ -48,7 +48,7 @@ final class Selection: ObservableObject {
 
     /// does the wheel move the selected fader here? Not in a list of its own (snapshots, colours), not over the plugins, not over a bar
     func faderTakes(_ e: NSEvent) -> Bool {
-        guard let w = e.window, w === Shell.shared.window || w === Shell.shared.pop.contentViewController?.view.window else { return false }
+        guard let w = e.window, w === Shell.shared.window else { return false }
         return Selection.faderTakes(at: e.locationInWindow, in: w, dx: e.scrollingDeltaX, dy: e.scrollingDeltaY)
     }
     static func faderTakes(at p: NSPoint, in w: NSWindow, dx: CGFloat, dy: CGFloat) -> Bool {
