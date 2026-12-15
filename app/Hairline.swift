@@ -84,6 +84,7 @@ final class InputLevel {
     func deviceChanged(_ uid: String) { guard uid != device else { return }; device = uid; if users > 0 { end(keepUsers: true); begin() } }
 
     private func begin() {
+        if Bench.on { return }
         meter.start()
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: listen()

@@ -19,6 +19,7 @@ final class Api {
         l.stateUpdateHandler = { [weak self] st in
             switch st {
             case .ready:
+                if Bench.on { break }
                 let dir = NSString(string: "~/.mantra").expandingTildeInPath
                 try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
                 try? "{\"port\": \(p), \"pid\": \(ProcessInfo.processInfo.processIdentifier)}".write(toFile: dir + "/appmixer_api.json", atomically: true, encoding: .utf8)
@@ -90,7 +91,7 @@ final class Api {
         let m = Mixer.shared
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.error,
-                "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass] as [String: Any] },
+                "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass, "open": $0.open, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any] },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_skip": s.dsp.inSkip, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
@@ -101,6 +102,22 @@ final class Api {
         let t1 = E16Link.sentLog.last?.0 ?? 0
         return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness, "leds_muted": e.ledsMuted, "led_level": e.ledLevel, "screen": e.screen,
                 "sent": E16Link.sentLog.suffix(8).map { ["ago_s": ($0.0 - t1).rounded(toPlaces: 3), "what": $0.1, "bytes": $0.2] as [String: Any] }]
+    }
+    private func uiState() -> [String: Any] {
+        let h = RackHost.shared, m = Mixer.shared
+        func bar(_ s: ThickScroll?, up: Bool) -> [String: Any] {
+            guard let s, let d = s.documentView else { return [:] }
+            let c = s.contentView.bounds
+            return ["bar": s.barOn, "at": Double(up ? c.minY : c.minX), "view": Double(up ? c.height : c.width), "content": Double(up ? d.frame.height : d.frame.width)]
+        }
+        let w = Shell.shared.window?.contentView?.bounds.size ?? .zero
+        let cards: [[String: Any]] = (m.panelStrip?.fx ?? []).compactMap { u in
+            guard let c = h.cards[u.id] else { return nil }
+            return ["name": u.short, "open": u.open, "loaded": c.guest != nil, "frame": NSStringFromRect(c.frame), "in_window": NSStringFromRect(c.convert(c.bounds, to: nil)), "stripe": Double(c.spot.stripe), "plugin": NSStringFromSize(u.viewSize),
+                    "view": c.guest.map { NSStringFromRect($0.frame) } ?? "", "pane_hidden": c.pane.isHidden, "side_bar": bar(c.pane, up: false)]
+        }
+        return ["window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
+                "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
@@ -113,7 +130,9 @@ final class Api {
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name} or {app, index, do: open|bypass|remove}  the rack of one app",
+                         "POST /fx": "{app, add?: effect name} or {app, index, do: open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, do: undo} (within 8 s)  the rack of one app; snapshot = a picture named Snapshot N (v50)",
+                         "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50)",
+                         "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state, permission text, window {detached, top}, master, e16",
                          "POST /master": "{db?: -60 (-inf) ... +12, volume?: 0...1, mute?: bool}  MASTER as a dB fader (v33): up to 0 dB the Mac's volume (0 dB = 100 %), above 0 dB the volume stays at 100 % and every app gets the extra gain",
@@ -244,8 +263,20 @@ final class Api {
             if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
                 let u = s.fx[i]
                 if act == "remove" { m.removeEffect(s, u) } else if act == "bypass" { m.toggleBypass(s, u) } else if act == "open" { m.openEffect(s, u) }
+                else if act == "toggle" { m.toggleOpen(s, u) } else if act == "up" || act == "down" { m.moveEffect(s, u, by: act == "up" ? -1 : 1) }
+                else if act == "snapshot" { m.takeSnapshot(u) } else if act == "recall", let n = r.body["name"] as? String { m.recallPreset(u, n) }
+                else { return fail("do: open, toggle, bypass, remove, up, down, snapshot, recall (with name)") }
             }
+            if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
             return json(["ok": true, "app": strip(s)])
+        case ("GET", "/ui"): return json(uiState())
+        case ("POST", "/ui"):
+            if let w = r.body["mixer_width"] as? NSNumber { SplitStore.shared.set(max(1, CGFloat(w.doubleValue)), keep: true) }
+            if r.body["fit_strips"] as? Bool == true { SplitStore.shared.fitStrips() }
+            if let d = r.body["drawer"] as? Bool { m.drawerOpen = d }
+            return json(["ok": true])
+        case ("POST", let p) where Bench.on && p.hasPrefix("/bench/"), ("GET", let p) where Bench.on && p.hasPrefix("/bench/"):
+            return json(Bench.route(p, r.body))
         case ("POST", "/takeover"): return json(["ok": true, "did": m.takeOver()])
         case ("GET", "/processing"): return json(["others": m.rivalsNow().map { ["id": $0.id, "name": $0.name, "detail": $0.detail] }])
         case ("POST", "/processing/window"): DispatchQueue.main.async { ProcessingWindow.shared.show() }; return json(["ok": true])

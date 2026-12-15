@@ -23,6 +23,9 @@ final class Selection: ObservableObject {
             // only in this app's own mixer window or panel, never while typing in a text field
             if let r = e.window?.firstResponder, r is NSTextView { return e }
             if e.window?.identifier?.rawValue == "aam.processing" { return e }
+            // v50: keys and wheel over the plugin side belong to the plugins, the thick scroller and a sideways swipe to the mixer
+            if e.type == .keyDown, RackHost.shared.owns(e.window?.firstResponder as? NSView) { return e }
+            if e.type == .scrollWheel, !self.faderTakes(e) { return e }
             switch e.type {
             case .keyDown:
                 switch e.keyCode {
@@ -41,6 +44,19 @@ final class Selection: ObservableObject {
             default: return e
             }
         }
+    }
+
+    /// does the wheel move the selected fader here? Not in a list of its own (snapshots, colours), not over the plugins, not over a bar
+    func faderTakes(_ e: NSEvent) -> Bool {
+        guard let w = e.window, w === Shell.shared.window || w === Shell.shared.pop.contentViewController?.view.window else { return false }
+        return Selection.faderTakes(at: e.locationInWindow, in: w, dx: e.scrollingDeltaX, dy: e.scrollingDeltaY)
+    }
+    static func faderTakes(at p: NSPoint, in w: NSWindow, dx: CGFloat, dy: CGFloat) -> Bool {
+        if abs(dx) > abs(dy) { return false }
+        let v = w.contentView?.hitTest(p)
+        if v is ThickScroller || v is SplitHandleView { return false }
+        if let r = RackHost.shared.superview, r.window === w, r.convert(p, from: nil).x >= 0 { return false }
+        return true
     }
 
     /// v48 (Marko, 15.12.2026: "when I do shift up and down arrows it jumps exactly to these dB markings"): Shift + Up / Down

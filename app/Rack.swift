@@ -23,6 +23,13 @@ final class FXUnit: ObservableObject, Identifiable {
     @Published var bypass = false
     @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
     @Published var presetNames: [String] = []
+    @Published var open = false                   // v50: its interface is shown under its stripe; remembered with the rack
+    @Published var changed = false                // v50: the settings are no longer those of `preset` (Snapshots.swift, watch)
+    @Published var note = ""                      // a short word in the stripe ("Snapshot 3 taken")
+    @Published var undo: SnapUndo?
+    var noteBad = false, noteKey = UUID(), base: NSDictionary?
+    var loading = false, gone = false             // its interface is being asked for; removed from the rack
+    var rate: Double = 0                          // the sample rate it was started at
     init(desc: AudioComponentDescription, name: String, av: AVAudioUnit) { self.desc = desc; self.name = name; self.av = av }
     var short: String {
         let n = name.components(separatedBy: ": ").last ?? name
@@ -30,8 +37,39 @@ final class FXUnit: ObservableObject, Identifiable {
     }
 }
 
-/// where an effect takes its input from: the chain points these at the buffers before each render
-final class FXInput { var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>? }
+/// where an effect takes its input from: the chain points these at the buffers before each render.
+/// v50: and how much of it is heard. The bypass is AAM's own, the same for every plugin: the plugin keeps running, and within 20 ms
+/// its sound is faded into the sound that went in, delayed by the plugin's own latency, so nothing clicks or jumps in time.
+final class FXInput {
+    static let ring = 65536
+    var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>?
+    var want: Float = 1, wet: Float = 1            // 1 = the plugin, 0 = bypassed; wet follows want
+    var late = 0                                   // the plugin's latency in samples
+    private let r0: UnsafeMutablePointer<Float>, r1: UnsafeMutablePointer<Float>
+    private var at = 0
+    init() {
+        r0 = .allocate(capacity: FXInput.ring); r0.initialize(repeating: 0, count: FXInput.ring)
+        r1 = .allocate(capacity: FXInput.ring); r1.initialize(repeating: 0, count: FXInput.ring)
+    }
+    deinit { r0.deallocate(); r1.deallocate() }
+    /// audio thread: what goes into the plugin is kept, before the plugin runs
+    @inline(__always) func keep(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>, _ n: Int) {
+        let m = FXInput.ring - 1
+        for i in 0..<n { r0[(at + i) & m] = a[i]; r1[(at + i) & m] = b[i] }
+        at = (at + n) & m
+    }
+    /// audio thread: the plugin's output, faded with what was kept
+    @inline(__always) func mix(_ a: UnsafeMutablePointer<Float>, _ b: UnsafeMutablePointer<Float>, _ n: Int, _ rate: Double) {
+        let w0 = wet, w1 = Fade.next(w0, to: want, frames: n, rate: rate)
+        wet = w1
+        if w0 == 1 && w1 == 1 { return }
+        let m = FXInput.ring - 1, from = at - n - late + 2 * FXInput.ring
+        for i in 0..<n {
+            let w = w0 + (w1 - w0) * Float(i) / Float(n), j = (from + i) & m
+            a[i] = a[i] * w + r0[j] * (1 - w); b[i] = b[i] * w + r1[j] * (1 - w)
+        }
+    }
+}
 let fxInputProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
     guard let io = ioData else { return noErr }
     let inp = Unmanaged<FXInput>.fromOpaque(refCon).takeUnretainedValue()
@@ -55,8 +93,9 @@ final class FXChain {
     let out: UnsafeMutableAudioBufferListPointer
     var sampleTime: Float64 = 0
     var ok = 0, bad = 0, lastErr: Int32 = 0, peakOut: Float = 0      // for GET /apps: does the rack really pass sound
-    init(_ units: [AudioUnit], _ inputs: [FXInput]) {
-        self.units = units; self.inputs = inputs
+    let rate: Double
+    init(_ units: [AudioUnit], _ inputs: [FXInput], _ rate: Double) {
+        self.units = units; self.inputs = inputs; self.rate = rate
         func buf() -> UnsafeMutablePointer<Float> { let p = UnsafeMutablePointer<Float>.allocate(capacity: FXChain.cap); p.initialize(repeating: 0, count: FXChain.cap); return p }
         a0 = buf(); a1 = buf(); b0 = buf(); b1 = buf()
         res0 = a0; res1 = a1
@@ -67,7 +106,7 @@ final class FXChain {
         var s0 = a0, s1 = a1, d0 = b0, d1 = b1
         let bytes = frames * 4
         for k in 0..<units.count {
-            inputs[k].in0 = s0; inputs[k].in1 = s1
+            inputs[k].in0 = s0; inputs[k].in1 = s1; inputs[k].keep(s0, s1, frames)
             out[0].mNumberChannels = 1; out[0].mDataByteSize = UInt32(bytes); out[0].mData = UnsafeMutableRawPointer(d0)
             out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1)
             var flags = AudioUnitRenderActionFlags()
@@ -76,6 +115,7 @@ final class FXChain {
             if st == noErr {
                 if let p = out[0].mData, p != UnsafeMutableRawPointer(d0) { memcpy(d0, p, bytes) }
                 if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
+                inputs[k].mix(d0, d1, frames, rate)
                 let t0 = s0, t1 = s1; s0 = d0; s1 = d1; d0 = t0; d1 = t1
                 ok &+= 1
             } else { bad &+= 1; lastErr = st }
@@ -104,43 +144,68 @@ extension Mixer {
         return fxList.first { $0.name.lowercased() == l } ?? fxList.first { ($0.manufacturerName + " " + $0.name).lowercased().contains(l) }
     }
 
-    func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, save: Bool = true, then: (() -> Void)? = nil) {
+    func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, open: Bool = false, preset: String = "", trusted: Bool = false, save: Bool = true, then: (() -> Void)? = nil) {
         let desc = c.audioComponentDescription, name = c.name
         AVAudioUnit.instantiate(with: desc, options: []) { av, _ in
             DispatchQueue.main.async {
                 guard let av = av else { s.error = "effect would not load: " + name; then?(); return }
                 let u = FXUnit(desc: desc, name: name, av: av)
                 if let st = state { u.au.fullState = st }
-                u.bypass = bypass; Self.setBypass(u)
+                u.bypass = bypass; Self.setBypass(u); u.input.wet = u.input.want; u.open = open || save        // v50: a new plugin opens by itself
                 s.fx.append(u); self.prepare(s)
-                if save { self.saveRack(s) }
+                self.loadPresetNames(u)
+                if !preset.isEmpty, u.presetNames.contains(preset) { u.preset = preset; self.watch(u, after: 0.5, trusted: trusted) }
+                if save {
+                    self.saveRack(s)
+                    if self.drawerOpen { self.openEffect(s, u) }            // at the end of the chain, and brought into view
+                }
                 then?()
             }
         }
     }
     func removeEffect(_ s: Strip, _ u: FXUnit) {
-        if panelUnit === u { panelUnit = nil }
-        u.vc = nil
-        s.fx.removeAll { $0.id == u.id }
-        prepare(s)
-        if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
+        guard let i = s.fx.firstIndex(where: { $0 === u }) else { return }
+        s.fx.remove(at: i)
+        s.removed.append(Removed(unit: u, index: i))             // v50: kept whole for eight seconds, for Undo
+        prepare(s)                                               // the sound goes past it first
+        RackHost.shared.refresh()                                // its card leaves the window
         saveRack(s)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            guard let k = s.removed.firstIndex(where: { $0.unit === u }) else { return }      // it came back meanwhile
+            s.removed.remove(at: k); u.gone = true
+            RackHost.shared.refresh()                            // its interface first, the plugin itself last
+            u.vc = nil
+            if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
+        }
+    }
+    /// the plugin removed last, back in its place as it was: the same one, with its settings, its interface and its bypass
+    @discardableResult func undoRemove(_ s: Strip) -> Bool {
+        guard let r = s.removed.popLast() else { return false }
+        if r.unit.inited { AudioUnitReset(r.unit.unit, kAudioUnitScope_Global, 0) }      // no old echo left in it
+        s.fx = Put.back(r.unit, at: r.index, in: s.fx)
+        prepare(s); saveRack(s); RackHost.shared.show(r.unit); RackHost.shared.refresh()
+        return true
     }
     func toggleBypass(_ s: Strip, _ u: FXUnit) { u.bypass.toggle(); Self.setBypass(u); saveRack(s) }
     static func setBypass(_ u: FXUnit) {
-        var b: UInt32 = u.bypass ? 1 : 0
-        AudioUnitSetProperty(u.unit, kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global, 0, &b, 4)
+        var t: Float64 = 0, z = UInt32(MemoryLayout<Float64>.size)
+        if AudioUnitGetProperty(u.unit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &t, &z) == noErr, t > 0 {
+            u.input.late = min(FXInput.ring - 2 * FXChain.cap, Int((t * max(u.rate, 1)).rounded()))
+        } else { u.input.late = 0 }
+        u.input.want = u.bypass ? 0 : 1
     }
 
-    /// (re)builds what the audio thread runs for this strip, at the strip's sample rate
+    /// (re)builds what the audio thread runs for this strip, at the strip's sample rate. v50: a plugin that already runs at this
+    /// rate is left running, and the new chain replaces the old one in one step; until v49 every change of the rack stopped all
+    /// its plugins and let the sound through dry for at least 40 ms.
     func prepare(_ s: Strip) {
-        if let o = s.dsp.chain { Self.graveyard.append(o) }
-        s.dsp.chain = nil
-        usleep(40_000)                                           // the audio thread leaves the old chain
-        guard !s.fx.isEmpty, let fmt = AVAudioFormat(standardFormatWithSampleRate: s.rate, channels: 2) else { return }
+        func swap(_ c: FXChain?) { if let o = s.dsp.chain { Self.graveyard.append(o) }; s.dsp.chain = c }
+        guard !s.fx.isEmpty, let fmt = AVAudioFormat(standardFormatWithSampleRate: s.rate, channels: 2) else { swap(nil); return }
+        if s.fx.contains(where: { $0.inited && $0.rate != s.rate }) { swap(nil); usleep(40_000) }      // another rate: the audio thread leaves first
         var units: [AudioUnit] = [], inputs: [FXInput] = []
         let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         for u in s.fx {
+            if u.inited && u.rate == s.rate { units.append(u.unit); inputs.append(u.input); continue }
             if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
             var asbd = fmt.streamDescription.pointee
             var st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
@@ -150,41 +215,26 @@ extension Mixer {
             var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(u.input).toOpaque())
             if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
             if st == noErr { st = AudioUnitInitialize(u.unit) }
-            if st == noErr { u.inited = true; Self.setBypass(u); units.append(u.unit); inputs.append(u.input) } else { s.error = u.name + " would not start (\(st))" }
+            if st == noErr { u.inited = true; u.rate = s.rate; Self.setBypass(u); units.append(u.unit); inputs.append(u.input) } else { s.error = u.name + " would not start (\(st))" }
         }
-        if !units.isEmpty { s.dsp.chain = FXChain(units, inputs) }
+        let c = units.isEmpty ? nil : FXChain(units, inputs, s.rate)
+        c?.sampleTime = s.dsp.chain?.sampleTime ?? 0             // the plugins' clock goes on
+        swap(c)
     }
 
-    /// the plugin's own window opens in the right drawer of the mixer, one at a time (Marko, 12.12.2026: "any plugin I'm
-    /// opening, user interface is opening there, not around the screen ... a right drawer")
-    func openEffect(_ s: Strip, _ u: FXUnit) {
-        if let p = panelStrip { saveRack(p) }
-        panelStrip = s; drawerOpen = true
-        if u.vc != nil { panelUnit = u; return }
-        u.au.requestViewController { vc in
-            DispatchQueue.main.async {
-                let c: NSViewController = vc ?? NSHostingController(rootView: Text("\(u.name) has no window of its own.").padding(30))
-                _ = c.view
-                var sz = c.view.frame.size
-                if sz.width < 50 || sz.height < 50 { sz = c.preferredContentSize }
-                if sz.width < 50 || sz.height < 50 { sz = CGSize(width: 480, height: 300) }
-                u.viewSize = sz; u.vc = c; self.panelUnit = u
-            }
-        }
-    }
-    func showRack(_ s: Strip) { panelStrip = s; panelUnit = s.fx.first { $0.vc != nil }; drawerOpen = true }
     func moveEffect(_ s: Strip, _ u: FXUnit, by d: Int) {
-        guard let i = s.fx.firstIndex(where: { $0.id == u.id }) else { return }
-        let j = i + d
-        guard j >= 0, j < s.fx.count else { return }
-        s.fx.swapAt(i, j); prepare(s); saveRack(s)
+        guard let i = s.fx.firstIndex(where: { $0.id == u.id }), let n = Order.moved(s.fx, from: i, by: d) else { return }
+        s.fx = n; prepare(s); saveRack(s)
+        RackHost.shared.show(u); RackHost.shared.refresh()
     }
     func saveAllRacks() { for s in strips where !s.fx.isEmpty { saveRack(s) } }
 
     // the rack of an app is remembered: which effects, in which order, with their settings
     func saveRack(_ s: Strip) {
+        guard !s.restoring else { return }        // v50: a rack still being filled at the start was written half empty (the djay Pro rack lost on 12.12.2026 fits this)
         let rows: [[String: Any]] = s.fx.map { u in
-            var r: [String: Any] = ["type": Int(u.desc.componentType), "sub": Int(u.desc.componentSubType), "manu": Int(u.desc.componentManufacturer), "bypass": u.bypass]
+            var r: [String: Any] = ["type": Int(u.desc.componentType), "sub": Int(u.desc.componentSubType), "manu": Int(u.desc.componentManufacturer), "bypass": u.bypass, "open": u.open]
+            if !u.preset.isEmpty { r["preset"] = u.preset; r["trusted"] = u.base != nil }
             if let st = u.au.fullState, let d = try? PropertyListSerialization.data(fromPropertyList: st, format: .binary, options: 0) { r["state"] = d }
             return r
         }
@@ -193,15 +243,16 @@ extension Mixer {
     func restoreRack(_ s: Strip) {
         guard let rows = UserDefaults.standard.array(forKey: "rack." + s.id) as? [[String: Any]], !rows.isEmpty else { return }
         func next(_ i: Int) {
-            guard i < rows.count else { return }
+            guard i < rows.count else { s.restoring = false; return }
             let r = rows[i]
             let t = UInt32(r["type"] as? Int ?? 0), sub = UInt32(r["sub"] as? Int ?? 0), manu = UInt32(r["manu"] as? Int ?? 0)
             guard let c = Self.fxList.first(where: { let d = $0.audioComponentDescription; return d.componentType == t && d.componentSubType == sub && d.componentManufacturer == manu }) else { next(i + 1); return }
             var state: [String: Any]?
             if let d = r["state"] as? Data { state = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] }
-            addEffect(s, c, state: state, bypass: r["bypass"] as? Bool ?? false, save: false) { next(i + 1) }
+            addEffect(s, c, state: state, bypass: r["bypass"] as? Bool ?? false, open: r["open"] as? Bool ?? (i == 0),
+                      preset: r["preset"] as? String ?? "", trusted: r["trusted"] as? Bool ?? false, save: false) { next(i + 1) }
         }
-        next(0)
+        s.restoring = true; next(0)
     }
 }
 
@@ -212,6 +263,12 @@ struct RackView: View {
     var body: some View {
         VStack(spacing: 2) {
             ForEach(s.fx) { u in FXChip(s: s, u: u, tint: tint) }
+            if let r = s.removed.last {
+                Button { Mixer.shared.undoRemove(s) } label: {
+                    HStack(spacing: 3) { Image(systemName: "arrow.uturn.backward"); Text("UNDO") }.font(.system(size: 9, weight: .bold)).foregroundStyle(K.accent)
+                        .frame(width: 70, height: 16).overlay(RoundedRectangle(cornerRadius: 3).stroke(K.accent.opacity(0.7), lineWidth: 1)).contentShape(Rectangle())
+                }.buttonStyle(.plain).pressHover().help("Put \(r.unit.short) back, with its settings")
+            }
             Menu {
                 if let p = Mixer.patchWork { Button("Blue Cat PatchWork (rack)") { Mixer.shared.addEffect(s, p) }; Divider() }
                 ForEach(Mixer.fxMakers, id: \.self) { mk in
@@ -228,15 +285,47 @@ struct FXChip: View {
     @ObservedObject var u: FXUnit
     let tint: Color
     var body: some View {
-        Text(u.short).font(.system(size: 9, weight: .semibold)).lineLimit(1).frame(width: 70, height: 16)
-            .background(u.bypass ? K.well : tint.opacity(0.75), in: RoundedRectangle(cornerRadius: 3))
-            .foregroundStyle(u.bypass ? K.dim : .white)
-            .onTapGesture { Mixer.shared.openEffect(s, u) }
-            .contextMenu {
-                Button("Open") { Mixer.shared.openEffect(s, u) }
-                Button(u.bypass ? "Switch on" : "Bypass") { Mixer.shared.toggleBypass(s, u) }
-                Button("Remove") { Mixer.shared.removeEffect(s, u) }
-            }
-            .help(u.name)
+        // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin. To delete plugin, it's right mouse button.")
+        Text(u.short).font(.system(size: 9, weight: .semibold)).lineLimit(1).padding(.horizontal, 3).frame(width: 70, height: 16)
+            .background(u.bypass ? Color(white: 0.27) : tint.opacity(0.75), in: RoundedRectangle(cornerRadius: 3))
+            .foregroundStyle(u.bypass ? Color(white: 0.66) : .white)
+            .pressHover()
+            .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass))
     }
+}
+struct Removed { let unit: FXUnit; let index: Int }
+
+/// the chip's mouse: click = bypass, double click = open, right click = remove
+struct ChipMouse: NSViewRepresentable {
+    let s: Strip, u: FXUnit, name: String, off: Bool
+    func makeNSView(context: Context) -> ChipMouseView { ChipMouseView() }
+    func updateNSView(_ v: ChipMouseView, context: Context) {
+        v.s = s; v.u = u
+        let t = "\(name)\(off ? " (bypassed)" : "")\nClick: bypass. Double click: open. Right click: remove."
+        if v.toolTip != t { v.toolTip = t }
+        v.setAccessibilityElement(true); v.setAccessibilityRole(.button); v.setAccessibilityLabel(name); v.setAccessibilityValue(off ? "bypassed" : "on")
+    }
+}
+final class ChipMouseView: NSView {
+    var s: Strip?, u: FXUnit?
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
+    override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control) { popMenu() } }
+    override func mouseUp(with e: NSEvent) {
+        guard let s, let u, !e.modifierFlags.contains(.control), bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
+        let a = ChipClick.act(e.clickCount)
+        if a.flip { Mixer.shared.toggleBypass(s, u) }
+        if a.open { Mixer.shared.openEffect(s, u) }
+    }
+    override func rightMouseDown(with e: NSEvent) { popMenu() }
+    func makeMenu() -> NSMenu? {
+        guard let u else { return nil }
+        let m = NSMenu()
+        for (t, a) in [("Remove \(u.short)", #selector(remove)), ("Open", #selector(open))] { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) }
+        return m
+    }
+    private func popMenu() { makeMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 3), in: self) }
+    @objc func remove() { if let s, let u { Mixer.shared.removeEffect(s, u) } }
+    @objc func open() { if let s, let u { Mixer.shared.openEffect(s, u) } }
+    override func accessibilityPerformPress() -> Bool { if let s, let u { Mixer.shared.toggleBypass(s, u); return true }; return false }
 }

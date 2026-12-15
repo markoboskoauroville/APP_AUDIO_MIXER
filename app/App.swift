@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 49
+let VERSION = 50
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -250,15 +250,21 @@ struct Root: View {
     @ObservedObject var skins = SkinStore.shared
     @ObservedObject var m = Mixer.shared
     @ObservedObject var shell = Shell.shared
+    @ObservedObject var split = SplitStore.shared
     var inWindow = true
     var body: some View {
-        HStack(spacing: 0) {
-            main
-            if inWindow && m.drawerOpen { Divider(); Drawer() }
+        GeometryReader { g in
+            let open = inWindow && m.drawerOpen
+            let mix = open ? Split.mixer(wish: split.wish, window: g.size.width) : g.size.width
+            HStack(spacing: 0) {
+                main.frame(width: mix)
+                if open {
+                    SplitHandle(mixer: mix, window: g.size.width).frame(width: Split.handle)
+                    Drawer().frame(width: max(0, g.size.width - mix - Split.handle))
+                }
+            }.frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         }.id(skins.id).background(SkinBackdrop()).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
-        .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
-        .onChange(of: m.panelUnit?.id) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
-        .onChange(of: m.panelStrip?.fx.count) { _ in if inWindow { DispatchQueue.main.async { m.fitWindow() } } }
+        .onChange(of: m.drawerOpen) { _ in if inWindow { DispatchQueue.main.async { m.makeRoom() } } }
     }
     // the header in four groups (v18), each laid out at its full width
     var title: some View {
@@ -341,24 +347,20 @@ struct Root: View {
             // fit the available space"): the strips take the window's height (faders grow and shrink with it, down to 260 pt, below
             // that the area scrolls) and share its width (each strip from 112 to 220 pt; narrower than that, the apps scroll sideways)
             GeometryReader { g in
-                let n = CGFloat(max(1, m.strips.count))
-                let room = g.size.width - (10 + 112 + 19) - 10 - 6 * (n - 1)
-                let w = max(112, min(220, floor(room / n)))
+                let (w, over) = Split.strips(m.strips.count, mixer: g.size.width)
+                let high = max(260, g.size.height)
                 ScrollView(.vertical) {
                     HStack(spacing: 0) {
-                        MasterStrip().padding(.leading, 10).padding(.vertical, 10)
+                        // v50: when the strips run over, the thick scroller has a lane of its own under them, and MASTER ends on their line
+                        MasterStrip().padding(.leading, 10).padding(.top, 10).padding(.bottom, 10 + (over ? Split.bar + 4 : 0))
                         Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
                         if m.strips.isEmpty {
                             Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: 6) {
-                                    ForEach(m.strips) { s in StripView(s: s, width: w) }
-                                }.padding(.vertical, 10).padding(.trailing, 10)
-                                .frame(minHeight: max(260, g.size.height))
-                            }
+                            MixScroll(count: m.strips.count, each: w, over: over, height: high - (over ? 4 : 0))
+                                .frame(width: max(0, g.size.width - Split.masterZone), height: high - (over ? 4 : 0)).frame(height: high, alignment: .top)
                         }
-                    }.frame(height: max(260, g.size.height))
+                    }.frame(height: high)
                     .background(Color.black.opacity(0.001).onTapGesture { Selection.shared.clear() })   // v47: a click on empty space clears
                 }
             }.frame(maxHeight: .infinity)
@@ -369,6 +371,7 @@ struct Root: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
+        if Bench.on { Bench.launch(); return }
         Selection.shared.install()                    // v47: arrows and wheel move the selected fader
         // v36: MASTER's colour was a salmon [127, 70, 70] from an earlier pick; it goes back to the role model's deliberate off-white, once
         if !UserDefaults.standard.bool(forKey: "v36.masterColour") {
@@ -387,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Shell.shared.detach() }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { if Bench.on { return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 

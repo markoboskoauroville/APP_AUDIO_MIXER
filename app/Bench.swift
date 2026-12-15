@@ -1,0 +1,114 @@
+// Bench.swift (v50): the app on a test bench, started as `AppAudioMixer --bench` from a COPY with another bundle identifier (its
+// own preferences). No tap, no E16, no menu bar, no microphone, no update, no system volume: invented strips, real plugins, and a
+// quiet sine through their chains that nobody hears. Clicks and keys are handed to the app's own event queue, so the pointer and
+// the keyboard of whoever sits at the Mac are not touched. Does nothing without --bench. Driver: tools/bench.py.
+import SwiftUI
+import AppKit
+
+final class BenchWindow: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
+
+enum Bench {
+    static let on = CommandLine.arguments.contains("--bench")
+    static func launch() {
+        NSApp.setActivationPolicy(.accessory)
+        Selection.shared.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
+    }
+    static func window(_ w: NSWindow) {
+        if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
+        w.orderBack(nil); Shell.shared.enforceOneTitle()
+    }
+    static func strips() {
+        let m = Mixer.shared, n = UserDefaults.standard.object(forKey: "benchStrips") as? Int ?? 9
+        let names = ["Google Chrome", "djay Pro", "DaVinci Resolve", "Live", "Music", "Firefox", "Speech", "QuickTime Player", "OBS Studio", "TIDAL", "Claude", "Zoom"]
+        for k in 0..<n {
+            let s = Strip(id: "bench.\(k)", name: names[k % names.count], icon: nil, db: 0)
+            s.sounding = true; m.strips.append(s); m.restoreRack(s)
+        }
+        m.findPanel(); m.apply(); play()
+    }
+
+    // a 440 Hz sine in buffers of 512 through every rack, at the speed of real sound; what comes out is only looked at
+    private static let q = DispatchQueue(label: "bench.audio", qos: .userInteractive)
+    private static var timer: DispatchSourceTimer?
+    private static var phase = 0.0
+    static var blocks = 0, dry = 0, bad = 0, jump: Float = 0, loud: Float = 0, quiet: Float = 1, last: [String: Float] = [:], hasRack: Set<String> = [], longest = 0.0, before = 0.0
+    private static func play() {
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: q)
+        t.schedule(deadline: .now() + 0.5, repeating: 512.0 / 48000, leeway: .microseconds(200))
+        t.setEventHandler { turn() }
+        t.resume(); timer = t
+    }
+    private static func turn() {
+        let now = CACurrentMediaTime(); if before > 0 { longest = max(longest, now - before) }; before = now
+        blocks += 1
+        for s in Mixer.shared.strips {
+            guard let c = s.dsp.chain else { if hasRack.contains(s.id) { dry += 1 }; continue }
+            hasRack.insert(s.id)
+            let was = c.bad
+            for i in 0..<512 { let v = Float(0.1 * sin(phase + Double(i) * 2 * .pi * 440 / 48000)); c.a0[i] = v; c.a1[i] = v }
+            c.run(512); bad += c.bad - was
+            var p = last[s.id] ?? c.res0[0], top: Float = 0
+            for i in 0..<512 { jump = max(jump, abs(c.res0[i] - p)); p = c.res0[i]; top = max(top, abs(p)) }
+            last[s.id] = p; loud = max(loud, top); quiet = min(quiet, top)
+            s.dsp.peakL = max(s.dsp.peakL, top); s.dsp.peakR = s.dsp.peakL
+        }
+        phase = (phase + 512 * 2 * .pi * 440 / 48000).truncatingRemainder(dividingBy: 2 * .pi)
+    }
+
+    private static func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ n: Int) {
+        if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: t == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+    }
+    /// x, y from the top left of the window's content; win "pop" = the popover on the screen
+    static func route(_ path: String, _ b: [String: Any]) -> [String: Any] {
+        func num(_ k: String, _ d: Double = 0) -> Double { (b[k] as? NSNumber)?.doubleValue ?? d }
+        let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        guard let w = b["win"] as? String == "pop" ? pop : Shell.shared.window, let cv = w.contentView else { return ["ok": false, "error": "no such window"] }
+        func at(_ x: Double, _ y: Double) -> NSPoint { cv.convert(NSPoint(x: x, y: cv.isFlipped ? y : Double(cv.bounds.height) - y), to: nil) }
+        let p = at(num("x"), num("y"))
+        switch path {
+        case "/bench/windows":
+            return ["main": Shell.shared.window?.windowNumber ?? 0, "pop": pop?.windowNumber ?? 0, "pop_size": NSStringFromSize(pop?.frame.size ?? .zero), "active": NSApp.isActive]
+        case "/bench/size":
+            let f = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: num("w"), height: num("h")))
+            w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - f.height, width: f.width, height: f.height), display: true)
+            return ["ok": true, "content": NSStringFromSize(w.contentRect(forFrameRect: w.frame).size)]
+        case "/bench/click":
+            for k in 1...max(1, Int(num("count", 1))) { event(.leftMouseDown, p, w, k); event(.leftMouseUp, p, w, k) }
+            return ["ok": true, "view": cv.hitTest(cv.superview?.convert(p, from: nil) ?? p).map { String(describing: type(of: $0)) } ?? ""]
+        case "/bench/menu":                                        // the right-click menu of the chip at x, y: its titles; pick = choose one
+            guard let v = cv.hitTest(cv.superview?.convert(p, from: nil) ?? p) as? ChipMouseView, let mn = v.makeMenu() else { return ["ok": false] }
+            if let k = (b["pick"] as? NSNumber)?.intValue, mn.items.indices.contains(k) { mn.performActionForItem(at: k) }
+            return ["ok": true, "items": mn.items.map(\.title)]
+        case "/bench/drag":
+            let z = at(num("to_x"), num("to_y"))
+            event(.leftMouseDown, p, w, 1)
+            for k in 1...12 { let f = CGFloat(k) / 12; event(.leftMouseDragged, NSPoint(x: p.x + (z.x - p.x) * f, y: p.y + (z.y - p.y) * f), w, 1) }
+            event(.leftMouseUp, z, w, 1); return ["ok": true]
+        case "/bench/key":
+            let c = b["chars"] as? String ?? ""
+            for t in [NSEvent.EventType.keyDown, .keyUp] {
+                if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: b["cmd"] as? Bool == true ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: UInt16(num("code"))) { NSApp.postEvent(e, atStart: false) }
+            }
+            return ["ok": true]
+        case "/bench/wheel":
+            guard let c = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(num("dy")), wheel2: Int32(num("dx")), wheel3: 0), let e = NSEvent(cgEvent: c) else { return ["ok": false] }
+            let v = cv.hitTest(cv.superview?.convert(p, from: nil) ?? p)
+            let fader = Selection.shared.id != nil && Selection.faderTakes(at: p, in: w, dx: num("dx"), dy: num("dy"))
+            if !fader { v?.scrollWheel(with: e) }
+            return ["ok": true, "view": v.map { String(describing: type(of: $0)) } ?? "", "fader_takes_it": fader]
+        case "/bench/views":                                       // a plugin's view tree, to see how it is built
+            func tree(_ v: NSView, _ d: Int) -> [String] { [String(repeating: "  ", count: d) + "\(type(of: v)) \(NSStringFromRect(v.frame))"] + (d > 4 ? [] : v.subviews.flatMap { tree($0, d + 1) }) }
+            return ["trees": (Mixer.shared.panelStrip?.fx ?? []).compactMap { $0.vc.map { tree($0.view, 0) } }]
+        case "/bench/resize":                                      // as if the plugin changed its own size
+            guard let fx = Mixer.shared.panelStrip?.fx, fx.indices.contains(Int(num("index"))), let v = fx[Int(num("index"))].vc?.view else { return ["ok": false] }
+            v.setFrameSize(NSSize(width: num("w"), height: num("h"))); return ["ok": true]
+        case "/bench/audio":
+            return q.sync {
+                let o: [String: Any] = ["blocks": blocks, "dry": dry, "bad": bad, "largest_step": Double(jump), "loudest_block": Double(loud), "quietest_block": Double(quiet), "longest_gap_ms": longest * 1000]
+                if b["reset"] as? Bool == true { blocks = 0; dry = 0; bad = 0; jump = 0; loud = 0; quiet = 1; longest = 0; last = [:] }
+                return o
+            }
+        default: return ["ok": false, "error": "unknown"]
+        }
+    }
+}

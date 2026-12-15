@@ -31,6 +31,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     }
 
     func start() {
+        if Bench.on { Bench.window(makeWindow()); return }
         let it = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         it.button?.image = Shell.menuIcon()
         it.button?.toolTip = Shell.title
@@ -46,7 +47,10 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
             guard let self, open, !self.detached else { return }
             self.detach()
         }.store(in: &subs)
-        if detached { showWindow() }
+        if detached {
+            if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }     // v50: the plugin side as it was
+            showWindow()
+        }
     }
 
     /// the menu-bar icon in orange (not a template image: a template is drawn black or white by the system). v26 (Marko,
@@ -164,7 +168,7 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
         if let w = window { return w }
         let hc = NSHostingController(rootView: Root(inWindow: true))
         hc.sizingOptions = []                                          // the content never dictates the window's size
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
+        let w = (Bench.on ? BenchWindow.self : NSWindow.self).init(contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.contentViewController = hc
         w.setContentSize(NSSize(width: 760, height: 540))
@@ -259,7 +263,8 @@ final class Shell: NSObject, ObservableObject, NSPopoverDelegate, NSWindowDelega
     // v31: the window's frame kept by AAM (preference windowFrame), restored only if it lies on a screen that is there now
     static func keepFrame(_ w: NSWindow) { UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: "windowFrame") }
     /// v39: never smaller than this (the header, a pinned second row and two whole strips); the bug of v38 was a 361x299 window
-    static let minContent = NSSize(width: 520, height: 440)
+    /// v50: with the plugin side open, both sides at their minimum
+    static var minContent: NSSize { NSSize(width: Split.minWindow(sideOpen: Mixer.shared.drawerOpen), height: 440) }
     /// a window whose frame is too small, or that no screen shows, opens at a good default size on a screen (all strips if they fit)
     static func sanitize(_ w: NSWindow) {
         w.contentMinSize = minContent

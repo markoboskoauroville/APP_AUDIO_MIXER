@@ -55,6 +55,8 @@ final class Strip: ObservableObject, Identifiable {
     var meterR: Float = 0 { didSet { if levels.r != meterR { levels.r = meterR } } }
     @Published var error = ""
     @Published var fx: [FXUnit] = []        // the rack, in order
+    @Published var removed: [Removed] = []  // v50: plugins taken out in the last eight seconds, still whole, for Undo
+    var restoring = false                   // v50: its plugins are still being loaded at the start; nothing is saved meanwhile
     var rate: Double = 48000
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
@@ -80,9 +82,9 @@ final class Mixer: ObservableObject {
     @Published var duckDb: Float = 0            // 0 = no duck; negative while someone speaks
     @Published var duckDepth: Float = UserDefaults.standard.object(forKey: "duckDepth") as? Float ?? -30
     @Published var permission = ""
-    @Published var drawerOpen = false           // the right drawer: Mantra PatchWork (the rack, big) and one plugin window
+    /// the plugin side: Mantra PatchWork. v50: remembered, with the app it shows
+    @Published var drawerOpen = false { didSet { if drawerOpen != oldValue { UserDefaults.standard.set(drawerOpen, forKey: "drawerOpen") } } }
     @Published var panelStrip: Strip?
-    @Published var panelUnit: FXUnit?
     /// another per-app mixer is running (SoundSource taps and replays every app through arkaudiod): two mixers double the sound,
     /// so while it runs this app holds NO taps and says so. (Found 12.12.2026: djay Pro was tapped by both.)
     @Published var conflict = ""
@@ -113,9 +115,13 @@ final class Mixer: ObservableObject {
     private var restored = false                // v30: the first scan has brought back the strips of the last run
     private let io = DispatchQueue(label: "mixer.io", qos: .userInteractive)
 
+    private var lookTimer: Timer?
     func start() {
-        scan()
-        scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.scan() }
+        lookTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.lookAtShown() }
+        if Bench.on { Bench.strips() } else {
+            scan()
+            scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.scan() }
+        }
         meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 25, repeats: true) { [weak self] _ in self?.meters() }
     }
 
@@ -321,7 +327,14 @@ final class Mixer: ObservableObject {
             UserDefaults.standard.set(strips.map { $0.id }, forKey: "shown")
         }
         restored = true
+        findPanel()
         apply()
+    }
+
+    /// v50: the plugin side shows the app it showed before; an app that has gone is no longer shown
+    func findPanel() {
+        if let p = panelStrip, !strips.contains(where: { $0 === p }) { panelStrip = nil }
+        if panelStrip == nil, let id = UserDefaults.standard.string(forKey: "panelStrip"), let s = strips.first(where: { $0.id == id }) { panelStrip = s }
     }
 
     // MARK: the tap of one app
