@@ -351,7 +351,7 @@ do {
             }
             var n = UInt32(512)
             var abl = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: 512 * 8, mData: UnsafeMutableRawPointer(ob)))
-            let st = AudioConverterFillComplexBuffer(cc, Probe.input, me, &n, &abl, nil)
+            let st = AudioConverterFillComplexBuffer(cc, { Probe.input($0, $1, $2, $3, $4) }, me, &n, &abl, nil)
             if st != noErr || n < 512 { short += 1 }
             for j in 0..<Int(n) { x.append(ob[j * 2]); steps.append(ratio / 96000) }      // phase step per output frame = w_in * ratio / 48000 = (2 pi f / 48000) * (ratio / 96000)
         }
