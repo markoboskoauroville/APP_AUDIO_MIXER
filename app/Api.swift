@@ -94,6 +94,7 @@ final class Api {
                 "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass, "open": $0.open, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any] },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
+                "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
                 "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_skip": s.dsp.inSkip, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
                 "rack": ["ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
     }
@@ -125,6 +126,8 @@ final class Api {
         case ("GET", "/"):
             return json(["about": "Application Audio Mixer (Mantra) v\(VERSION). One fader per app that makes sound.",
                          "GET /apps": "every strip: name, db, mute, meter, ducked",
+                         "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51)",
+                         "POST /rate": "{device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
@@ -144,6 +147,22 @@ final class Api {
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
                          "POST /window": "{shown?: bool, top?: bool}  the mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
+        case ("GET", "/rates"):
+            return json(["default": m.defaultOut, "note": m.rateLine, "devices": m.outs.map { d in
+                ["name": d.name, "uid": d.uid, "rate": Int(DevRate.rate(d.id)), "offers": DevRate.supported(d.id).map { Int($0) }, "also_used_by": DevRate.users(of: d.id)] as [String: Any] }])
+        case ("POST", "/rate"):
+            guard let want = (r.body["rate"] as? Double) ?? (r.body["rate"] as? Int).map(Double.init) else { return fail("rate: a number such as 48000") }
+            if let a = r.body["app"] as? String {
+                guard let s = m.find(a) else { return fail("no such app: \(a)", 404) }
+                m.setInputRate(s, want)
+                let dev = m.inDevice(s)
+                return json(["ok": abs(DevRate.rate(uid: dev) - want) < 0.5, "rate": Int(DevRate.rate(uid: dev)), "device": m.outName(dev), "note": m.rateLine])
+            }
+            let q = (r.body["device"] as? String) ?? "default"
+            let uid = q == "default" ? m.defaultOut : (Outs.find(q, in: m.outs)?.uid ?? "")
+            guard !uid.isEmpty else { return fail("no such device: \(q)", 404) }
+            let now = m.setDeviceRate(uid: uid, want)
+            return json(["ok": abs(now - want) < 0.5, "rate": Int(now), "note": m.rateLine])
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],

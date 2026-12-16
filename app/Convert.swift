@@ -1,0 +1,120 @@
+// Convert.swift (v51): the converting path. Used only when the sound arrives at a different rate than the speakers take
+// (Rates.direct is false); with the same rate on both sides the sound goes the old way (Engine.build), untouched, no added delay.
+//
+//   app -> tap -> private aggregate clocked by the device the app plays into (rate IN)
+//        -> rack + meters at IN (render / renderFX, so his plugins work at 96 kHz)
+//        -> FrameRing (lock-free) -> RateChain (Resample.swift: Apple's AudioConverter at a FIXED ratio, Mastering, Max,
+//           then our own MicroResampler with the tiny drift ratio) -> the output device's own IOProc (rate OUT)
+//
+// Audio threads: nothing allocated, no lock. The ring's fill drives DriftPI (Logic.swift, within +-200 ppm): a slow change of the
+// resampler's step, never a dropped or doubled sample, and Apple's converter is never asked to change its ratio (corrected 16.12.2026,
+// a click was possible). Dry ring = short fade, silence, wait for the refill, fade in; counted.
+// Threads: counters (dryCount, overruns, adjNow) are plain numbers written by one audio thread and only read by the screen.
+// What only a test on the Mac can prove is in TAKEOVER.md, section v51.
+import Foundation
+import CoreAudio
+import AudioToolbox
+
+final class RateBridge {
+    static let scratchFrames = 16384           // the aggregate's block at the input rate (push); the output block limit is RateChain.maxBlock
+    let ring: FrameRing
+    let inRate: Double, outRate: Double
+    let outDev: AudioObjectID
+    private let outScratch: UnsafeMutablePointer<Float>, capScratch: UnsafeMutablePointer<Float>     // allocated here, never on an audio thread
+    private let chain: RateChain
+    private var pi = DriftPI()
+    private var gate = Underrun()
+    private var proc: AudioDeviceIOProcID?
+    private let q = DispatchQueue(label: "mixer.bridge", qos: .userInteractive)
+    let target: Int
+    // counters read by the screen (plain numbers, each written by one thread)
+    private(set) var dryCount = 0
+    private(set) var adjNow = 0.0
+    var overruns = 0
+    var underruns: Int { dryCount }
+    let ratioRefused = false                   // kept for the API: there is no ratio change on Apple's converter any more
+    var adjPPM: Double { adjNow * 1e6 }
+    var fill: Int { ring.fill }
+    let inBlock: Double
+    init?(inRate: Double, outRate: Double, outDev: AudioObjectID, inBlock: Double) {
+        guard inRate > 0, outRate > 0, outDev != kAudioObjectUnknown else { return nil }
+        self.inRate = inRate; self.outRate = outRate; self.outDev = outDev; self.inBlock = inBlock
+        target = Int(inRate * 0.020)
+        ring = FrameRing(capacity: Int(inRate * 0.2))
+        guard let ch = RateChain(ring: ring, inRate: inRate, outRate: outRate) else { return nil }
+        chain = ch
+        outScratch = .allocate(capacity: RateChain.maxBlock * 2); outScratch.initialize(repeating: 0, count: RateChain.maxBlock * 2)
+        capScratch = .allocate(capacity: Self.scratchFrames * 2); capScratch.initialize(repeating: 0, count: Self.scratchFrames * 2)
+    }
+    deinit { stop(); outScratch.deallocate(); capScratch.deallocate() }
+
+    /// the delay this path adds, in milliseconds
+    var delayMs: Double {
+        Rates.delayMs(fillFrames: Double(max(fill, target)), inRate: inRate, inBlock: inBlock, outBlock: DevRate.block(outDev), outRate: outRate,
+                      converterLead: 64 + Double(MicroResampler.latency))
+    }
+
+    /// capture side (the aggregate's IOProc, input rate): the rack's result, stereo, from the buffers render wrote.
+    /// The aggregate's own output is ALWAYS zeroed first (nothing goes back into the device the app plays into), whatever the block size.
+    func push(_ outData: UnsafeMutablePointer<AudioBufferList>) {
+        let bl = UnsafeMutableAudioBufferListPointer(outData)
+        var frames = 0
+        for b in bl { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
+        let ok = frames > 0 && frames <= Self.scratchFrames
+        var ch = 0
+        let cap = capScratch
+        for b in bl {
+            guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let n = max(1, Int(b.mNumberChannels)), fr = min(frames, Int(b.mDataByteSize) / (4 * n))
+            for k in 0..<n {
+                if ok && ch < 2 { for i in 0..<fr { cap[i * 2 + ch] = d[i * n + k] } }
+                for i in 0..<fr { d[i * n + k] = 0 }
+                ch += 1
+            }
+        }
+        guard ok else { overruns += 1; return }        // a block bigger than the scratch is dropped and counted, never half written
+        if ch == 1 { for i in 0..<frames { cap[i * 2 + 1] = cap[i * 2] } }
+        if ring.write(cap, frames: frames) < frames { overruns += 1 }
+    }
+    /// output side (the output device's own IOProc, output rate)
+    private func pull(_ outData: UnsafeMutablePointer<AudioBufferList>) {
+        let bl = UnsafeMutableAudioBufferListPointer(outData)
+        var frames = 0
+        for b in bl { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
+        guard frames > 0 else { return }
+        var got = 0
+        let ok = frames <= RateChain.maxBlock
+        if ok {
+            let dt = Double(frames) / outRate
+            let adj = pi.update(fill: Double(ring.fill), target: Double(target), rate: inRate, dt: dt)
+            adjNow = adj
+            if gate.play(fill: ring.fill, need: chain.ringNeed(frames: frames, adj: adj), target: target) {
+                got = chain.render(frames: frames, adj: adj, out: outScratch)
+                if got < frames { gate.ranDry(); chain.reset(); dryCount = gate.count }
+            }
+            gate.shape(outScratch, got: got, want: frames)
+        }
+        var ch = 0
+        for b in bl {
+            guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+            let n = max(1, Int(b.mNumberChannels)), fr = min(frames, Int(b.mDataByteSize) / (4 * n))
+            for k in 0..<n {
+                if ok && ch < 2 { for i in 0..<fr { d[i * n + k] = outScratch[i * 2 + ch] } } else { for i in 0..<fr { d[i * n + k] = 0 } }
+                ch += 1
+            }
+        }
+    }
+
+    func start() -> OSStatus {
+        var p: AudioDeviceIOProcID?
+        var st = AudioDeviceCreateIOProcIDWithBlock(&p, outDev, q) { [unowned self] _, _, _, outData, _ in self.pull(outData) }
+        guard st == noErr, let pp = p else { return st }
+        proc = pp
+        st = AudioDeviceStart(outDev, pp)
+        if st != noErr { AudioDeviceDestroyIOProcID(outDev, pp); proc = nil }
+        return st
+    }
+    func stop() {
+        if let p = proc { AudioDeviceStop(outDev, p); AudioDeviceDestroyIOProcID(outDev, p); proc = nil }
+    }
+}

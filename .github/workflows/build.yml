@@ -16,7 +16,7 @@ jobs:
       - name: One title only
         run: ./check_one_title.sh
       - name: Logic tests
-        run: swiftc -swift-version 5 -o /tmp/logic app/Logic.swift tests/logic/main.swift && /tmp/logic
+        run: swiftc -swift-version 5 -o /tmp/logic app/Logic.swift app/Resample.swift tests/logic/main.swift && /tmp/logic
       - name: Build
         run: SIGN=- NO_INSTALL=1 ./build.sh
       - name: Pack

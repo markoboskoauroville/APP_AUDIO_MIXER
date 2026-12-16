@@ -128,3 +128,159 @@ enum Bar {
         track - long <= 0.5 ? 0 : max(0, min(1, (p - grab) / (track - long)))
     }
 }
+
+// ---------------------------------------------------------------- v51: sample rates (Marko, 16.12.2026)
+// "It needs to have a choice of sample rate for input and output." The sums behind the rate menus, the labels, the choice
+// between the direct path and the converting path, the lock-free ring and the slow drift controller. No device, no sound.
+
+enum Rates {
+    /// the usual rates a menu offers (32 kHz is there for the ADAM D3V, which takes 32 / 44.1 / 48 only)
+    static let standard: [Double] = [32000, 44100, 48000, 88200, 96000, 176400, 192000]
+    /// kAudioDevicePropertyAvailableNominalSampleRates comes as ranges (min, max); only the usual rates inside a range are offered
+    static func expand(_ ranges: [(Double, Double)]) -> [Double] {
+        standard.filter { s in ranges.contains { s >= $0.0 - 0.5 && s <= $0.1 + 0.5 } }
+    }
+    /// 48000 -> "48 kHz", 44100 -> "44.1 kHz"
+    static func label(_ r: Double) -> String {
+        guard r > 0 else { return "? kHz" }
+        let k = r / 1000
+        if abs(k - k.rounded()) < 0.0005 { return "\(Int(k.rounded())) kHz" }
+        return String(format: "%.1f kHz", k)
+    }
+    /// the small line on a channel: "96 kHz → 48 kHz" when the two differ, "48 kHz" when they are the same
+    static func strip(inRate: Double, outRate: Double) -> String {
+        abs(inRate - outRate) < 0.5 ? label(outRate) : label(inRate) + " → " + label(outRate)
+    }
+    /// the direct path (today's, no added delay) when both sides are the same device or run at the same rate; else converting
+    static func direct(inRate: Double, outRate: Double, inUID: String, outUID: String) -> Bool {
+        inUID == outUID || abs(inRate - outRate) < 0.5
+    }
+    /// "converting, 24 ms", or nothing for the direct path
+    static func delayText(converting: Bool, ms: Double) -> String { converting ? "converting, \(Int(ms.rounded())) ms" : "" }
+    /// "also used by Chrome" / "also used by Chrome and Live" / "also used by Chrome, Live and 2 more"
+    static func alsoUsed(_ names: [String]) -> String {
+        var seen = Set<String>(); let n = names.filter { !$0.isEmpty && seen.insert($0).inserted }
+        switch n.count {
+        case 0: return ""
+        case 1: return "also used by \(n[0])"
+        case 2: return "also used by \(n[0]) and \(n[1])"
+        case 3: return "also used by \(n[0]), \(n[1]) and \(n[2])"
+        default: return "also used by \(n[0]), \(n[1]) and \(n.count - 2) more"
+        }
+    }
+    /// The device an application really plays into, from what CoreAudio says about its process objects: one entry per object
+    /// (running = it is outputting now; uids = the output devices it lists). Our own aggregates are ignored. The objects that run win,
+    /// and among several devices the Mac's default is the LAST choice (Live on BlackHole while the default stays the speakers = BlackHole).
+    /// nil = nothing was said (an app that is only silent lists nothing): the caller keeps the last answer or takes the default.
+    static func playsInto(_ procs: [(running: Bool, uids: [String])], defaultUID: String) -> String? {
+        let clean = procs.map { (running: $0.running, uids: $0.uids.filter { !$0.isEmpty && !$0.hasPrefix("mantra.appmixer.") }) }
+        let pool = clean.contains { $0.running && !$0.uids.isEmpty } ? clean.filter { $0.running } : clean
+        var all: [String] = []
+        for p in pool { for u in p.uids where !all.contains(u) { all.append(u) } }
+        if all.isEmpty { return nil }
+        return all.first { $0 != defaultUID } ?? defaultUID
+    }
+    /// the device whose clock the channel's tap runs on: the speakers on the direct path, the device the app plays into when converting
+    static func clock(direct: Bool, inUID: String, outUID: String) -> String { direct ? outUID : inUID }
+    /// the rebuild test of a channel: the path (direct or converting), the clock device and both rates decide, nothing else
+    static func rebuild(builtDirect: Bool, builtIn: String, builtInRate: Double, builtOutRate: Double,
+                        nowDirect: Bool, nowIn: String, nowInRate: Double, nowOutRate: Double) -> Bool {
+        if builtDirect != nowDirect { return true }
+        if !nowDirect && builtIn != nowIn { return true }
+        return abs(builtInRate - nowInRate) >= 0.5 || abs(builtOutRate - nowOutRate) >= 0.5
+    }
+    /// a refused change, in one plain line
+    static func refused(_ device: String, want: Double, now: Double) -> String { "\(device) would not switch to \(label(want)); it runs at \(label(now))." }
+    /// the delay of the converting path: what waits in the ring, plus a block on each side and the converter's own lead
+    static func delayMs(fillFrames: Double, inRate: Double, inBlock: Double, outBlock: Double, outRate: Double, converterLead: Double = 64) -> Double {
+        guard inRate > 0, outRate > 0 else { return 0 }
+        return (fillFrames / inRate + inBlock / inRate + outBlock / outRate + converterLead / outRate) * 1000
+    }
+}
+
+/// A lock-free ring of stereo frames, one writer thread and one reader thread. The two positions only ever grow; each is written
+/// by one side only, and a barrier sits between the data and the position that publishes it. Nothing is allocated after init.
+final class FrameRing {
+    let cap: Int
+    let data: UnsafeMutablePointer<Float>
+    private let pos: UnsafeMutablePointer<Int>          // [0] frames written, [8] frames read (apart, so two cores do not share a line)
+    init(capacity: Int) {
+        cap = max(64, capacity)
+        data = .allocate(capacity: cap * 2); data.initialize(repeating: 0, count: cap * 2)
+        pos = .allocate(capacity: 16); pos.initialize(repeating: 0, count: 16)
+    }
+    deinit { data.deallocate(); pos.deallocate() }
+    var fill: Int { pos[0] - pos[8] }
+    /// writer: as many frames as fit; the rest is NOT written (the caller counts it as an overrun)
+    @discardableResult func write(_ src: UnsafePointer<Float>, frames: Int) -> Int {
+        let w = pos[0], r = pos[8]
+        let n = max(0, min(frames, cap - (w - r)))
+        var i = 0
+        while i < n { let k = (w + i) % cap; data[k * 2] = src[i * 2]; data[k * 2 + 1] = src[i * 2 + 1]; i += 1 }
+        OSMemoryBarrier(); pos[0] = w + n
+        return n
+    }
+    /// reader: up to `frames` frames
+    @discardableResult func read(_ dst: UnsafeMutablePointer<Float>, frames: Int) -> Int {
+        OSMemoryBarrier()
+        let w = pos[0], r = pos[8]
+        let n = max(0, min(frames, w - r))
+        var i = 0
+        while i < n { let k = (r + i) % cap; dst[i * 2] = data[k * 2]; dst[i * 2 + 1] = data[k * 2 + 1]; i += 1 }
+        OSMemoryBarrier(); pos[8] = r + n
+        return n
+    }
+    /// reader side only, at a rebuild: throw away what is in it
+    func clear() { pos[8] = pos[0] }
+}
+
+/// The two clocks drift (a device's "48000" is never quite 48000). The ring's fill tells which one is ahead; this is a slow PI
+/// controller that answers with a tiny change of the conversion ratio, never with a dropped or doubled sample. Its answer moves at
+/// most `slew` (under 100 ppm) per update and never leaves ±`maxAdj` (200 ppm). ratio = nominal × (1 + adj): more than 1 = take in faster.
+struct DriftPI {
+    var kp = 0.05, ki = 0.001
+    var slew = 90e-6, maxAdj = 200e-6        // the micro-resampler takes a step within 1 ± 200 ppm (a crystal is off by 100 at most)
+    private(set) var integ = 0.0, adj = 0.0
+    /// fill and target in frames of the input rate; dt in seconds since the last update
+    mutating func update(fill: Double, target: Double, rate: Double, dt: Double) -> Double {
+        guard rate > 0, dt > 0 else { return adj }
+        let err = (fill - target) / rate
+        integ += err * dt
+        let lim = maxAdj / ki
+        integ = max(-lim, min(lim, integ))
+        let want = max(-maxAdj, min(maxAdj, kp * err + ki * integ))
+        adj += max(-slew, min(slew, want - adj))
+        return adj
+    }
+    mutating func reset() { integ = 0; adj = 0 }
+}
+
+/// What the output does when the ring runs dry: silence with a short fade, wait until the ring is filled again, a short fade in.
+/// `play` says whether a block of `need` input frames may be taken now; `count` is how often it ran dry.
+struct Underrun {
+    static let fade = 64
+    private(set) var waiting = true       // at the start the ring first fills to its target
+    private(set) var count = 0
+    private(set) var fadeIn = false
+    mutating func play(fill: Int, need: Int, target: Int) -> Bool {
+        if waiting {
+            if fill >= max(target, need + 64) { waiting = false; fadeIn = true } else { return false }
+        }
+        return true
+    }
+    /// the converter gave `got` of the `want` frames: fade out what is there, zero the rest, wait for a refill
+    mutating func ranDry() { if !waiting { count += 1; waiting = true } }
+    /// stereo interleaved block of `want` frames of which `got` are real
+    mutating func shape(_ out: UnsafeMutablePointer<Float>, got: Int, want: Int) {
+        if fadeIn && got > 0 {
+            let n = min(Self.fade, got)
+            for i in 0..<n { let g = Float(i + 1) / Float(n + 1); out[i * 2] *= g; out[i * 2 + 1] *= g }
+            fadeIn = false
+        }
+        if got < want {
+            let n = min(Self.fade, got)
+            for i in 0..<n { let g = Float(n - i) / Float(n + 1); let j = got - n + i; out[j * 2] *= g; out[j * 2 + 1] *= g }
+            for i in got..<want { out[i * 2] = 0; out[i * 2 + 1] = 0 }
+        }
+    }
+}

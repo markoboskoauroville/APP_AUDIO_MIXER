@@ -58,6 +58,19 @@ final class Strip: ObservableObject, Identifiable {
     @Published var removed: [Removed] = []  // v50: plugins taken out in the last eight seconds, still whole, for Undo
     var restoring = false                   // v50: its plugins are still being loaded at the start; nothing is saved meanwhile
     var rate: Double = 48000
+    // v51: sample rates. inRate = the device the app plays into, outRate = the device it is heard on; converting = the bridge runs
+    @Published var inRate: Double = 0
+    @Published var outRate: Double = 0
+    @Published var converting = false
+    @Published var delayMs: Double = 0
+    @Published var underruns = 0
+    @Published var rateText = ""
+    var bridge: RateBridge?
+    var builtInRate: Double = 0, builtOutRate: Double = 0
+    var inUID = ""                          // the device the application really plays into (read each scan); "" = the Mac's default
+    var playsUID = ""                       // the last non-empty answer of CoreAudio, kept while the app is merely silent ("" = it followed the default)
+    var builtInUID = "", builtDirect = true
+    var rateApplied = false                  // the rate Marko chose for this channel is asked for once per run
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
     let dsp = DSP()
@@ -79,6 +92,8 @@ final class Mixer: ObservableObject {
     @Published var strips: [Strip] = []
     @Published var outs: [OutDev] = []          // every device that can play (v16)
     @Published var defaultOut = ""              // the UID of the Mac's default output
+    @Published var rateLine = ""                // v51: one plain line when a rate change was refused
+    var ratesApplied = Set<String>()            // v51: devices whose remembered rate was asked for already
     @Published var duckDb: Float = 0            // 0 = no duck; negative while someone speaks
     @Published var duckDepth: Float = UserDefaults.standard.object(forKey: "duckDepth") as? Float ?? -30
     @Published var permission = ""
@@ -254,6 +269,8 @@ final class Mixer: ObservableObject {
         let n = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
         return n > 0 ? pid_t(info.pbi_ppid) : 0
     }
+    static func procNameOf(_ pid: pid_t) -> String { procName(pid) }
+    static func ownerName(_ pid: pid_t) -> String { owner(pid).name }
     private static func procName(_ pid: pid_t) -> String {
         var buf = [CChar](repeating: 0, count: 1024)
         return proc_name(pid, &buf, 1024) > 0 ? String(cString: buf) : "pid \(pid)"
@@ -289,6 +306,7 @@ final class Mixer: ObservableObject {
             groups[own.id] = g
         }
         refreshOuts()
+        applyRememberedRates()
         let out = Self.defaultOutputUID()
         var changed = false
         // v30: the strips shown when AAM last ran come back at its start, sounding or not (their app still has audio objects),
@@ -308,8 +326,10 @@ final class Mixer: ObservableObject {
             strip.pids = g.pids
             if strip.sounding != g.running { strip.sounding = g.running }
             let objs = g.objs.sorted()
+            strip.inUID = playsInto(strip, objs: objs, def: out)
             let want = outFor(strip, out)
-            if objs != strip.builtFor || want != strip.builtOut { teardown(strip); strip.objects = objs; build(strip, want) }
+            if !strip.rateApplied { strip.rateApplied = true; applyChannelRate(strip, out) }
+            if objs != strip.builtFor || want != strip.builtOut || ratesMoved(strip, out, want) { teardown(strip); strip.objects = objs; build(strip, want) }
         }
         for s in strips where groups[s.id] == nil {
             if s.sounding { s.sounding = false }
@@ -327,6 +347,7 @@ final class Mixer: ObservableObject {
             UserDefaults.standard.set(strips.map { $0.id }, forKey: "shown")
         }
         restored = true
+        for s in strips { updateRateInfo(s, out) }
         findPanel()
         apply()
     }
@@ -340,6 +361,11 @@ final class Mixer: ObservableObject {
     // MARK: the tap of one app
     private func build(_ s: Strip, _ uid: String) {
         guard !uid.isEmpty, !s.objects.isEmpty else { return }
+        // v51: the app plays into the device its process objects name (rate IN); this strip is heard on `uid` (rate OUT). Same rate, or the
+        // same device: today's path, untouched. Else the tap runs on the device the app plays into and a bridge converts.
+        let inUID = s.inUID.isEmpty ? Self.defaultOutputUID() : s.inUID      // v51: read from the app's own process objects (playsInto), not the Mac's default
+        let (inR, outR, direct) = path(inUID, uid)
+        let clockUID = Rates.clock(direct: direct, inUID: inUID, outUID: uid)
         let desc = CATapDescription(__stereoMixdownOfProcesses: s.objects.map { NSNumber(value: $0) })
         desc.uuid = UUID(); desc.name = "Application Audio Mixer: " + s.name; desc.isPrivate = true; desc.muteBehavior = .mutedWhenTapped
         var t = AudioObjectID(kAudioObjectUnknown)
@@ -348,10 +374,10 @@ final class Mixer: ObservableObject {
         s.tapID = t
         let agg: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Application Audio Mixer", kAudioAggregateDeviceUIDKey: "mantra.appmixer." + UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: uid, kAudioAggregateDeviceClockDeviceKey: uid,
+            kAudioAggregateDeviceMainSubDeviceKey: clockUID, kAudioAggregateDeviceClockDeviceKey: clockUID,
             kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: uid]],
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: clockUID]],
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: false, kAudioSubTapUIDKey: desc.uuid.uuidString]]]
         var a = AudioObjectID(kAudioObjectUnknown)
         st = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &a)
@@ -362,17 +388,27 @@ final class Mixer: ObservableObject {
         if AudioObjectGetPropertyData(a, &ra, 0, nil, &rsz, &rate) != noErr || rate <= 0 { rate = 48000 }
         if s.rate != rate { s.rate = rate; if !s.fx.isEmpty { prepare(s) } }
         let d = s.dsp
-        d.inSkip = Self.inputBuffers(Self.device(uid: uid))      // v29: the tap's buffers come after the device's own inputs
+        d.inSkip = Self.inputBuffers(Self.device(uid: clockUID))      // v29: the tap's buffers come after the device's own inputs
         d.step = 1 / Float(rate * 0.05); d.target = effective(s); d.cur = d.target
+        var br: RateBridge?
+        if !direct {
+            br = RateBridge(inRate: rate, outRate: outR, outDev: Self.device(uid: uid), inBlock: DevRate.block(a))
+            guard let b = br else { fail(s, "no converter (\(Rates.label(rate)) to \(Rates.label(outR)))"); return }
+            let bs = b.start()
+            guard bs == noErr else { fail(s, "the output device would not start (\(bs))"); return }
+            s.bridge = b
+        }
+        let bridge = br
         var p: AudioDeviceIOProcID?
         st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in
             if let c = d.chain { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
+            if let b = bridge { b.push(outData) }
         }
         guard st == noErr, let pp = p else { fail(s, "no IOProc (\(st))"); return }
         s.procID = pp
         st = AudioDeviceStart(a, pp)
         guard st == noErr else { fail(s, "would not start (\(st)). System Audio Recording allowed?"); return }
-        s.builtFor = s.objects; s.builtOut = uid
+        s.builtFor = s.objects; s.builtOut = uid; s.builtInRate = inR; s.builtOutRate = outR; s.builtInUID = inUID; s.builtDirect = direct
         if !s.error.isEmpty { s.error = "" }
         if !permission.isEmpty { permission = "" }
     }
@@ -399,6 +435,7 @@ final class Mixer: ObservableObject {
         permission = "A tap was refused. Allow this app under System Settings, Privacy & Security, Screen & System Audio Recording (System Audio Recording Only)."
     }
     func teardown(_ s: Strip) {
+        s.bridge?.stop(); s.bridge = nil
         if let p = s.procID, s.aggID != kAudioObjectUnknown { AudioDeviceStop(s.aggID, p); AudioDeviceDestroyIOProcID(s.aggID, p) }
         s.procID = nil
         if s.aggID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(s.aggID); s.aggID = AudioObjectID(kAudioObjectUnknown) }

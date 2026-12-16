@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 50
+let VERSION = 51
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -219,6 +219,7 @@ struct StripView: View {
                 .frame(width: 70, height: 20).background(s.clip ? K.clipRed.opacity(0.85) : K.well, in: RoundedRectangle(cornerRadius: 3))
                 .help(s.clip ? "CLIP: this channel is above full scale; the limiter holds it" : "")
             StripOutMenu(s: s)
+            StripRateMenu(s: s)                 // v51: "96 kHz → 48 kHz"
             RackView(s: s, tint: tint)
             HStack(spacing: 5) {
                 MeterPair(lv: s.levels).padding(.vertical, 17)
@@ -294,6 +295,7 @@ struct Root: View {
             }
             DefaultInMenu()
             DefaultOutMenu()
+            DefaultRateMenu()                  // v51: the rate of the Mac's output
         }.fixedSize()
     }
     var actions: some View {
@@ -308,7 +310,7 @@ struct Root: View {
                      help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { m.drawerOpen.toggle() }
             TopButton()
             SkinButton()
-            GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) } }.pressHover()
+            GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) }; Divider(); RateHelper() }.pressHover()
             QuitX().pressHover()
         }.fixedSize()
     }
