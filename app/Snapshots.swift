@@ -26,10 +26,10 @@ extension Mixer {
     }
     /// the same plugin in other racks
     private func kin(_ u: FXUnit) -> [FXUnit] {
-        strips.flatMap { $0.fx }.filter { $0 === u || ($0.desc.componentType == u.desc.componentType && $0.desc.componentSubType == u.desc.componentSubType && $0.desc.componentManufacturer == u.desc.componentManufacturer) }
+        rackStrips.flatMap { $0.fx }.filter { $0 === u || ($0.desc.componentType == u.desc.componentType && $0.desc.componentSubType == u.desc.componentSubType && $0.desc.componentManufacturer == u.desc.componentManufacturer) }
     }
     private func listChanged(_ u: FXUnit) { for x in kin(u) { loadPresetNames(x) }; loadPresetNames(u) }
-    private func keepRack(_ u: FXUnit) { if let s = strips.first(where: { $0.fx.contains { $0 === u } }) { saveRack(s) } }
+    private func keepRack(_ u: FXUnit) { if let s = rackStrips.first(where: { $0.fx.contains { $0 === u } }) { saveRack(s) } }
 
     private func write(_ u: FXUnit, _ name: String) -> Bool {
         guard let st = u.au.fullState, let d = try? PropertyListSerialization.data(fromPropertyList: st, format: .binary, options: 0) else { return false }

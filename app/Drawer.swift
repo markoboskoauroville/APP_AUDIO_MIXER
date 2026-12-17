@@ -47,8 +47,9 @@ struct Drawer: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text("Mantra PatchWork").font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
-                Picker("", selection: Binding(get: { m.panelStrip?.id ?? "" }, set: { id in if let s = m.strips.first(where: { $0.id == id }) { m.showRack(s) } })) {
+                Picker("", selection: Binding(get: { m.panelStrip?.id ?? "" }, set: { id in if let s = m.rackStrips.first(where: { $0.id == id }) { m.showRack(s) } })) {
                     if m.panelStrip == nil { Text("Choose an app").tag("") }
+                    Text("MASTER").tag(Master.id)                       // v52: MASTER's rack, the same as an app's
                     ForEach(m.strips) { s in Text(s.name).tag(s.id) }
                 }.labelsHidden().frame(maxWidth: 170)
                 Spacer(minLength: 0)

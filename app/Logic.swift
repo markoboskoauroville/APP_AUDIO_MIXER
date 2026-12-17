@@ -284,3 +284,50 @@ struct Underrun {
         }
     }
 }
+
+// ---------------------------------------------------------------- v52: the rate a rack runs at (Marko, 17.12.2026)
+// Bluetooth: the FiiO BTR5 drops to 16 kHz when its microphone side is in use (a call in Firefox); the channel's tap then runs at
+// 16 kHz and a plugin that only takes 44.1 to 96 kHz (Waves Abbey Road Studio 3: auval "AU Doesn't support 22050 sample rate")
+// refused its format with -10868. The rack now runs at a rate every plugin takes and converts in and out around it.
+enum RackRate {
+    /// the rates a rack may fall back to, when a plugin refuses the channel's own
+    static let fallbacks: [Double] = [44100, 48000, 88200, 96000]
+    /// the order to try: the channel's own rate first, then the fallbacks, a whole multiple (or division) of it first, then the nearest
+    static func candidates(_ strip: Double) -> [Double] {
+        guard strip > 0 else { return [48000] }
+        func whole(_ r: Double) -> Bool { let q = max(r, strip) / min(r, strip); return abs(q - q.rounded()) < 1e-9 }
+        let rest = fallbacks.filter { abs($0 - strip) >= 0.5 }.sorted { a, b in
+            let wa = whole(a), wb = whole(b)
+            if wa != wb { return wa }
+            let da = abs(log2(a / strip)), db = abs(log2(b / strip))
+            return da != db ? da < db : a > b
+        }
+        return [strip] + rest
+    }
+    /// the first rate every plugin takes; nil = none (the rack then runs at the channel's rate without the refusing plugins)
+    static func choose(_ strip: Double, takes: (Double) -> Bool) -> Double? { candidates(strip).first(where: takes) }
+    /// frames the rack makes for a block of `n` channel frames after `done` channel frames: exact over time, never drifting
+    static func frames(done: Int, n: Int, from: Double, to: Double) -> Int {
+        guard from > 0, to > 0, n > 0 else { return 0 }
+        if abs(from - to) < 0.5 { return n }
+        let a = (Double(done) * to / from).rounded(.down), b = (Double(done + n) * to / from).rounded(.down)
+        return Int(b - a)
+    }
+    /// the channel's line about a rack that converts: "rack at 48 kHz"
+    static func note(strip: Double, rack: Double) -> String { abs(strip - rack) < 0.5 ? "" : "rack at " + Rates.label(rack) }
+}
+
+/// v52: the MASTER rack. The apps play on their own taps; while MASTER has plugins, every channel that plays straight (no conversion)
+/// on the Mac's default output hands its sound, after its fader, to one bus on that output; the bus sums, runs MASTER's rack, plays.
+enum MasterRoute {
+    static func feeds(rackOn: Bool, busRunning: Bool, tapped: Bool, direct: Bool, out: String, busUID: String) -> Bool {
+        rackOn && busRunning && tapped && direct && !busUID.isEmpty && out == busUID
+    }
+    /// the reader of one channel's ring: how many frames to take now (fill = what is in it, need = the block); prime = wait until
+    /// two blocks are in before playing; more than `most` in it: the extra is dropped (the delay stays bounded)
+    static func take(fill: Int, need: Int, playing: Bool, most: Int) -> (take: Int, drop: Int, playing: Bool) {
+        if !playing { return fill >= 2 * need ? (need, max(0, fill - need - most), true) : (0, 0, false) }
+        if fill < need { return (fill, 0, false) }
+        return (need, max(0, fill - need - most), true)
+    }
+}

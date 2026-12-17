@@ -2,7 +2,7 @@
 // output, basically replacing SoundSource forever ... small representation of each effect ... in a big view we go to the
 // Blue Cat Audio ... PatchWork." Every Audio Unit effect on this Mac can sit in a strip's rack (Blue Cat PatchWork first
 // in the list: it is a rack of its own). The app's sound goes tap -> rack -> fader -> speakers.
-// The master rack needs one bus for all apps (today each app plays on its own): that is the next version, said in the app.
+// v52: MASTER has the same rack (MasterBus.swift): its rack is a Strip too, and its sound is one bus on the Mac's output.
 import AVFoundation
 import AudioToolbox
 import CoreAudioKit
@@ -84,6 +84,8 @@ let fxInputProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
 }
 
 /// what the audio thread runs: the render blocks in order and two pairs of buffers it plays ping-pong with. No allocation.
+/// v52: `rate` is the rate the plugins run at. When it is not the channel's own (`stripRate`: Bluetooth at 16 kHz, a plugin that
+/// takes 44.1 kHz and up), the sound is converted to it before the first plugin and back after the last (RackResampler, twice).
 final class FXChain {
     static let cap = 8192
     let units: [AudioUnit]
@@ -93,17 +95,44 @@ final class FXChain {
     let out: UnsafeMutableAudioBufferListPointer
     var sampleTime: Float64 = 0
     var ok = 0, bad = 0, lastErr: Int32 = 0, peakOut: Float = 0      // for GET /apps: does the rack really pass sound
-    let rate: Double
-    init(_ units: [AudioUnit], _ inputs: [FXInput], _ rate: Double) {
+    let rate: Double                                                   // the plugins' rate
+    let stripRate: Double                                              // the channel's rate (the same as `rate` when nothing converts)
+    let up: RackResampler?, down: RackResampler?
+    private let c0: UnsafeMutablePointer<Float>, c1: UnsafeMutablePointer<Float>, o0: UnsafeMutablePointer<Float>, o1: UnsafeMutablePointer<Float>
+    private let il: UnsafeMutablePointer<Float>
+    private var done = 0
+    var converts: Bool { up != nil }
+    var shortBlocks: Int { (up?.short ?? 0) + (down?.short ?? 0) }
+    init(_ units: [AudioUnit], _ inputs: [FXInput], _ rate: Double, stripRate: Double? = nil) {
         self.units = units; self.inputs = inputs; self.rate = rate
+        let sr = stripRate ?? rate
+        self.stripRate = sr
         func buf() -> UnsafeMutablePointer<Float> { let p = UnsafeMutablePointer<Float>.allocate(capacity: FXChain.cap); p.initialize(repeating: 0, count: FXChain.cap); return p }
-        a0 = buf(); a1 = buf(); b0 = buf(); b1 = buf()
+        a0 = buf(); a1 = buf(); b0 = buf(); b1 = buf(); c0 = buf(); c1 = buf(); o0 = buf(); o1 = buf()
+        il = .allocate(capacity: FXChain.cap * 2); il.initialize(repeating: 0, count: FXChain.cap * 2)
         res0 = a0; res1 = a1
         out = AudioBufferList.allocate(maximumBuffers: 2)
+        if abs(sr - rate) >= 0.5, let u = RackResampler(inRate: sr, outRate: rate), let d = RackResampler(inRate: rate, outRate: sr) { up = u; down = d } else { up = nil; down = nil }
     }
-    /// the sound is in a0/a1; after this it is in res0/res1
+    /// the sound is in a0/a1 (channel rate); after this it is in res0/res1 (channel rate)
     func run(_ frames: Int) {
-        var s0 = a0, s1 = a1, d0 = b0, d1 = b1
+        guard let up = up, let down = down else { runUnits(frames, a0, a1); peak(frames); return }
+        let m = RackRate.frames(done: done, n: frames, from: stripRate, to: rate)
+        done &+= frames
+        guard frames <= FXChain.cap, m > 0, m <= FXChain.cap else { res0 = a0; res1 = a1; peak(frames); return }     // a block too long: dry
+        for i in 0..<frames { il[i * 2] = a0[i]; il[i * 2 + 1] = a1[i] }
+        up.push(il, frames: frames); up.pull(il, frames: m)
+        for i in 0..<m { c0[i] = il[i * 2]; c1[i] = il[i * 2 + 1] }
+        runUnits(m, c0, c1)
+        for i in 0..<m { il[i * 2] = res0[i]; il[i * 2 + 1] = res1[i] }
+        down.push(il, frames: m); down.pull(il, frames: frames)
+        for i in 0..<frames { o0[i] = il[i * 2]; o1[i] = il[i * 2 + 1] }
+        res0 = o0; res1 = o1
+        peak(frames)
+    }
+    /// the plugins in order on `frames` frames that start in x0/x1; the result in res0/res1
+    private func runUnits(_ frames: Int, _ x0: UnsafeMutablePointer<Float>, _ x1: UnsafeMutablePointer<Float>) {
+        var s0 = x0, s1 = x1, d0 = b0, d1 = b1
         let bytes = frames * 4
         for k in 0..<units.count {
             inputs[k].in0 = s0; inputs[k].in1 = s1; inputs[k].keep(s0, s1, frames)
@@ -122,8 +151,10 @@ final class FXChain {
         }
         sampleTime += Float64(frames)
         res0 = s0; res1 = s1
+    }
+    private func peak(_ frames: Int) {
         var pk: Float = 0
-        for i in stride(from: 0, to: frames, by: 8) { let x = s0[i]; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
+        for i in stride(from: 0, to: frames, by: 8) { let x = res0[i]; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
         peakOut = pk
     }
 }
@@ -148,7 +179,7 @@ extension Mixer {
         let desc = c.audioComponentDescription, name = c.name
         AVAudioUnit.instantiate(with: desc, options: []) { av, _ in
             DispatchQueue.main.async {
-                guard let av = av else { s.error = "effect would not load: " + name; then?(); return }
+                guard let av = av else { s.fxError = "effect would not load: " + name; then?(); return }
                 let u = FXUnit(desc: desc, name: name, av: av)
                 if let st = state { u.au.fullState = st }
                 u.bypass = bypass; Self.setBypass(u); u.input.wet = u.input.want; u.open = open || save        // v50: a new plugin opens by itself
@@ -195,31 +226,55 @@ extension Mixer {
         u.input.want = u.bypass ? 0 : 1
     }
 
-    /// (re)builds what the audio thread runs for this strip, at the strip's sample rate. v50: a plugin that already runs at this
-    /// rate is left running, and the new chain replaces the old one in one step; until v49 every change of the rack stopped all
-    /// its plugins and let the sound through dry for at least 40 ms.
+    /// (re)builds what the audio thread runs for this strip. v50: a plugin that already runs at the rack's rate is left running,
+    /// and the new chain replaces the old one in one step. v52: the rack's rate is the channel's when every plugin takes it, else
+    /// the first rate they all take (RackRate.candidates) and the chain converts in and out. Until v51 a plugin that refused the
+    /// channel's rate (Waves at 16 kHz on Bluetooth: -10868) was left out with an exclamation mark that never went away.
     func prepare(_ s: Strip) {
         func swap(_ c: FXChain?) { if let o = s.dsp.chain { Self.graveyard.append(o) }; s.dsp.chain = c }
-        guard !s.fx.isEmpty, let fmt = AVAudioFormat(standardFormatWithSampleRate: s.rate, channels: 2) else { swap(nil); return }
-        if s.fx.contains(where: { $0.inited && $0.rate != s.rate }) { swap(nil); usleep(40_000) }      // another rate: the audio thread leaves first
-        var units: [AudioUnit] = [], inputs: [FXInput] = []
-        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        for u in s.fx {
-            if u.inited && u.rate == s.rate { units.append(u.unit); inputs.append(u.input); continue }
-            if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
-            var asbd = fmt.streamDescription.pointee
-            var st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
-            if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, size) }
-            var maxF = UInt32(FXChain.cap)
-            AudioUnitSetProperty(u.unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
-            var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(u.input).toOpaque())
-            if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
-            if st == noErr { st = AudioUnitInitialize(u.unit) }
-            if st == noErr { u.inited = true; u.rate = s.rate; Self.setBypass(u); units.append(u.unit); inputs.append(u.input) } else { s.error = u.name + " would not start (\(st))" }
+        func says(_ t: String) { if s.fxError != t { s.fxError = t } }
+        guard !s.fx.isEmpty else { swap(nil); says(""); s.rackRate = 0; return }
+        var stopped = false
+        func quiet() { if !stopped { if s.dsp.chain != nil { swap(nil); usleep(40_000) }; stopped = true } }     // the audio thread leaves first
+        func runAt(_ u: FXUnit, _ r: Double) -> OSStatus {
+            if u.inited && u.rate == r { return noErr }
+            if u.inited { quiet(); AudioUnitUninitialize(u.unit); u.inited = false }
+            return Self.start(u, r)
         }
-        let c = units.isEmpty ? nil : FXChain(units, inputs, s.rate)
-        c?.sampleTime = s.dsp.chain?.sampleTime ?? 0             // the plugins' clock goes on
+        var rate = s.rate
+        var refused: [(String, OSStatus)] = []
+        if let r = RackRate.choose(s.rate, takes: { r in s.fx.allSatisfy { runAt($0, r) == noErr } }) {
+            rate = r
+        } else {
+            for u in s.fx { let st = runAt(u, rate); if st != noErr { refused.append((u.name, st)) } }      // the others still play
+        }
+        var units: [AudioUnit] = [], inputs: [FXInput] = []
+        for u in s.fx where u.inited && u.rate == rate { units.append(u.unit); inputs.append(u.input) }
+        says(refused.map { Self.refusal($0.0, $0.1, rate: rate) }.joined(separator: "; "))
+        s.rackRate = rate
+        let c = units.isEmpty ? nil : FXChain(units, inputs, rate, stripRate: s.rate)
+        if let o = s.dsp.chain, abs(o.rate - rate) < 0.5 { c?.sampleTime = o.sampleTime }      // the plugins' clock goes on
         swap(c)
+        if s === masterRack { DispatchQueue.main.async { MasterBus.shared.sync() } }      // the bus on or off with MASTER's rack
+    }
+    /// one plugin set up and started at a rate: its format on both sides, its input from FXInput
+    static func start(_ u: FXUnit, _ r: Double) -> OSStatus {
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: r, channels: 2) else { return -1 }
+        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        var asbd = fmt.streamDescription.pointee
+        var st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
+        if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, size) }
+        var maxF = UInt32(FXChain.cap)
+        AudioUnitSetProperty(u.unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
+        var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(u.input).toOpaque())
+        if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
+        if st == noErr { st = AudioUnitInitialize(u.unit) }
+        if st == noErr { u.inited = true; u.rate = r; setBypass(u) }
+        return st
+    }
+    /// a plugin that would not start, in plain words
+    static func refusal(_ name: String, _ st: OSStatus, rate: Double) -> String {
+        st == kAudioUnitErr_FormatNotSupported ? "\(name) takes no rate this rack can run at (\(Rates.label(rate)), stereo)" : "\(name) would not start (\(st))"
     }
 
     func moveEffect(_ s: Strip, _ u: FXUnit, by d: Int) {
@@ -227,7 +282,7 @@ extension Mixer {
         s.fx = n; prepare(s); saveRack(s)
         RackHost.shared.show(u); RackHost.shared.refresh()
     }
-    func saveAllRacks() { for s in strips where !s.fx.isEmpty { saveRack(s) } }
+    func saveAllRacks() { for s in rackStrips where !s.fx.isEmpty { saveRack(s) } }
 
     // the rack of an app is remembered: which effects, in which order, with their settings
     func saveRack(_ s: Strip) {

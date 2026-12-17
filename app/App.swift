@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 51
+let VERSION = 52
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -237,10 +237,10 @@ struct StripView: View {
             }.buttonStyle(.plain).pressHover()
                 .overlay(RightClick { picking = true })
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
-                .help(s.error.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.error)
+                .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.problem)
         }
         .padding(.vertical, 10).frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
-        .overlay(alignment: .top) { if !s.error.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2) } }
+        .overlay(alignment: .top) { if !s.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(s.problem) } }
         .selectable(s.id, tint: tint)                 // v47: click = selected, arrows and wheel move it
     }
 }
@@ -412,6 +412,7 @@ struct AAMBadge: View {
 /// v21 MASTER: the Mac's own volume (Master.swift), the first strip, in the same look as the app strips. Nothing is captured.
 struct MasterStrip: View {
     @ObservedObject var ms = Master.shared
+    @ObservedObject var rack = MasterBus.shared.rack          // v52: MASTER's rack, the same Strip-based rack as every app's
     @ObservedObject var m = Mixer.shared
     @State private var picking = false
     var body: some View {
@@ -426,6 +427,7 @@ struct MasterStrip: View {
                 .frame(width: 74, height: 14).help("The Mac's default output: MASTER is its volume")
             Text("SYSTEM").font(K.cond(11)).tracking(0.5).foregroundStyle(K.dim).frame(width: 70, height: 16)
                 .background(K.well.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
+            RackView(s: rack, tint: tint)                            // v52: the same plugin slots as a channel
             HStack(spacing: 5) {
                 MeterPair(lv: ms.levels).padding(.vertical, 17)
                     .help("The loudest app after its fader: what this mixer hands the output, before the system volume")
@@ -449,6 +451,7 @@ struct MasterStrip: View {
         .padding(.vertical, 10).frame(width: 112)
         .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint.opacity(0.35), lineWidth: 1))
+        .overlay(alignment: .top) { if !rack.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(rack.problem) } }
         .selectable(Master.id, tint: tint)            // v47
     }
 }

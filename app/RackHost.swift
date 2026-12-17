@@ -178,7 +178,7 @@ final class RackHost: NSView {
 
     func sync(_ s: Strip?) {
         let m = Mixer.shared
-        let alive = Set(m.strips.flatMap { $0.fx.map(\.id) + $0.removed.map(\.unit.id) })
+        let alive = Set(m.rackStrips.flatMap { $0.fx.map(\.id) + $0.removed.map(\.unit.id) })
         for (id, c) in cards where !alive.contains(id) { c.drop(); c.removeFromSuperview(); cards[id] = nil }
         if strip !== s { strip = s; scroll.contentView.scroll(to: .zero) }
         let now = s?.fx ?? [], ids = Set(now.map(\.id))

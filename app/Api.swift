@@ -90,13 +90,13 @@ final class Api {
     private func strip(_ s: Strip) -> [String: Any] {
         let m = Mixer.shared
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
-                "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.error,
+                "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
                 "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass, "open": $0.open, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any] },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
                 "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_skip": s.dsp.inSkip, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
-                "rack": ["ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
+                "rack": ["rate": Int(s.rackRate), "strip_rate": Int(s.rate), "converts": s.dsp.chain?.converts ?? false, "short_blocks": s.dsp.chain?.shortBlocks ?? 0, "ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
     }
     private func e16Summary() -> [String: Any] {
         let e = E16Link.shared
@@ -273,7 +273,7 @@ final class Api {
         case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
         case ("GET", "/effects"): return json(["effects": Mixer.fxList.map { ["name": $0.name, "maker": $0.manufacturerName] }])
         case ("POST", "/fx"):
-            guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
+            guard let q = r.body["app"] as? String, let s = (q.lowercased() == Master.id ? m.masterRack : m.find(q)) else { return fail("no such app; GET /apps lists them", 404) }
             if let a = r.body["add"] as? String {
                 guard let c = Mixer.findEffect(a) else { return fail("no such effect; GET /effects lists them", 404) }
                 m.addEffect(s, c)

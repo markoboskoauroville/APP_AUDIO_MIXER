@@ -367,4 +367,69 @@ do {
     } else { print("INFO  no Apple converter 96000 to 48000 here") }
 }
 
+
+// ---- v52: the rack's rate (Bluetooth at 16 kHz, Waves takes 44.1 to 96 kHz)
+let waves: (Double) -> Bool = { $0 >= 44100 && $0 <= 96000 }
+eq(RackRate.choose(16000, takes: waves), 48000, "16 kHz Bluetooth: the rack runs at 48 kHz (3 x 16)")
+eq(RackRate.choose(48000, takes: waves), 48000, "48 kHz: the channel's own rate, nothing converts")
+eq(RackRate.choose(44100, takes: waves), 44100, "44.1 kHz: its own")
+eq(RackRate.choose(22050, takes: waves), 44100, "22.05 kHz: 44.1 (2 x)")
+eq(RackRate.choose(8000, takes: waves), 48000, "8 kHz: 48 (6 x)")
+eq(RackRate.choose(24000, takes: waves), 48000, "24 kHz: 48 (2 x)")
+eq(RackRate.choose(192000, takes: waves), 96000, "192 kHz: 96 (half)")
+eq(RackRate.choose(176400, takes: waves), 88200, "176.4 kHz: 88.2 (half)")
+eq(RackRate.choose(16000, takes: { _ in false }), nil, "a plugin that takes nothing: no rate")
+eq(RackRate.candidates(16000).first, 16000, "the channel's own rate is always tried first")
+eq(Set(RackRate.candidates(16000)).count, RackRate.candidates(16000).count, "no rate tried twice")
+eq(RackRate.candidates(48000), [48000, 96000, 44100, 88200], "48 kHz: own, double, then the nearest")
+eq(RackRate.frames(done: 0, n: 320, from: 16000, to: 48000), 960, "320 frames at 16 kHz = 960 at 48 kHz")
+eq(RackRate.frames(done: 0, n: 512, from: 48000, to: 48000), 512, "same rate: the same frames")
+do {
+    var done = 0, total = 0
+    for k in 0..<10000 { let n = [320, 137, 512, 441][k % 4]; total += RackRate.frames(done: done, n: n, from: 16000, to: 44100); done += n }
+    eq(total, Int((Double(done) * 44100 / 16000).rounded(.down)), "16 to 44.1 kHz over 10000 odd blocks: exact, no drift")
+}
+eq(RackRate.note(strip: 16000, rack: 48000), "rack at 48 kHz", "the note when converting")
+eq(RackRate.note(strip: 48000, rack: 48000), "", "no note when not")
+
+// the converter around a rack: 16 kHz -> 48 kHz -> 16 kHz, odd blocks, every block exactly as long as asked, the sine comes back
+do {
+    let inR = 16000.0, rackR = 48000.0, f = 1000.0
+    if let up = RackResampler(inRate: inR, outRate: rackR), let down = RackResampler(inRate: rackR, outRate: inR) {
+        let a = UnsafeMutablePointer<Float>.allocate(capacity: 8192 * 2), b = UnsafeMutablePointer<Float>.allocate(capacity: 8192 * 2)
+        var done = 0, outAll: [Float] = [], exact = true, realShort = 0
+        for k in 0..<400 {
+            let n = [320, 137, 256, 511][k % 4]
+            for i in 0..<n { let x = Float(0.5 * sin(2 * Double.pi * f * Double(done + i) / inR)); a[i * 2] = x; a[i * 2 + 1] = -x }
+            let m = RackRate.frames(done: done, n: n, from: inR, to: rackR); done += n
+            up.push(a, frames: n); let gu = up.pull(b, frames: m)
+            down.push(b, frames: m); let gd = down.pull(a, frames: n)
+            if k > 4 && (gu != m || gd != n) { realShort += 1 }
+            if gu > m || gd > n { exact = false }
+            for i in 0..<n { outAll.append(a[i * 2]) }
+            if k > 4 && abs(a[1] + a[0]) > 1e-4 { exact = false }      // the right channel stays the left one's mirror
+        }
+        yes(exact, "rack converter: blocks exactly as asked, channels kept apart")
+        eq(realShort, 0, "rack converter: never runs dry after the start")
+        let tail = outAll.suffix(16000)
+        let rms = sqrt(tail.reduce(0) { $0 + Double($1) * Double($1) } / Double(tail.count))
+        yes(abs(20 * log10(rms / (0.5 / 2.0.squareRoot()))) < 0.5, "rack converter: a 1 kHz sine comes back at its level (\(rms))")
+        a.deallocate(); b.deallocate()
+    } else { bad += 1; print("FAIL  no rack converter 16 to 48 kHz") }
+}
+
+// ---- v52: the MASTER rack's bus
+eq(MasterRoute.feeds(rackOn: true, busRunning: true, tapped: true, direct: true, out: "spk", busUID: "spk"), true, "a straight channel on the Mac's output feeds MASTER's rack")
+eq(MasterRoute.feeds(rackOn: false, busRunning: true, tapped: true, direct: true, out: "spk", busUID: "spk"), false, "no plugins on MASTER: every channel plays straight")
+eq(MasterRoute.feeds(rackOn: true, busRunning: false, tapped: true, direct: true, out: "spk", busUID: "spk"), false, "bus not running: nothing is silenced")
+eq(MasterRoute.feeds(rackOn: true, busRunning: true, tapped: true, direct: true, out: "hdmi", busUID: "spk"), false, "a channel on its own output is not MASTER's")
+eq(MasterRoute.feeds(rackOn: true, busRunning: true, tapped: true, direct: false, out: "spk", busUID: "spk"), false, "a converting channel plays on its own")
+eq(MasterRoute.feeds(rackOn: true, busRunning: true, tapped: false, direct: true, out: "spk", busUID: "spk"), false, "no tap, no feed")
+eq(MasterRoute.feeds(rackOn: true, busRunning: true, tapped: true, direct: true, out: "", busUID: ""), false, "no output, no feed")
+eq(MasterRoute.take(fill: 300, need: 512, playing: false, most: 3072).take, 0, "bus: waits for two blocks")
+eq(MasterRoute.take(fill: 1024, need: 512, playing: false, most: 3072).take, 512, "bus: plays once two blocks are in")
+eq(MasterRoute.take(fill: 200, need: 512, playing: true, most: 3072).playing, false, "bus: ran dry, waits again")
+eq(MasterRoute.take(fill: 200, need: 512, playing: true, most: 3072).take, 200, "bus: what is there is played")
+eq(MasterRoute.take(fill: 10000, need: 512, playing: true, most: 3072).drop, 10000 - 512 - 3072, "bus: the delay stays bounded")
+
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)

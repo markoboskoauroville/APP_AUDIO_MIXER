@@ -143,3 +143,72 @@ final class RateChain {
     /// after a dry run: the filters start clean (the output was faded to silence anyway)
     func reset() { if let c = conv { AudioConverterReset(c) }; micro.reset() }
 }
+
+/// v52: the input side of RackResampler's converter. Out of data = the status 'dry!' (not end of stream), so the converter keeps its state.
+let rackDry: OSStatus = 0x6472_7921
+private func rackInput(_ conv: AudioConverterRef, _ packets: UnsafeMutablePointer<UInt32>, _ data: UnsafeMutablePointer<AudioBufferList>,
+                       _ desc: UnsafeMutablePointer<UnsafeMutablePointer<AudioStreamPacketDescription>?>?, _ user: UnsafeMutableRawPointer?) -> OSStatus {
+    guard let user = user else { packets.pointee = 0; return rackDry }
+    let c = Unmanaged<RackResampler>.fromOpaque(user).takeUnretainedValue()
+    let n = c.ring.read(c.scratch, frames: min(Int(packets.pointee), RackResampler.scratchFrames))
+    packets.pointee = UInt32(n)
+    data.pointee.mNumberBuffers = 1
+    data.pointee.mBuffers.mNumberChannels = 2
+    data.pointee.mBuffers.mDataByteSize = UInt32(n * 8)
+    data.pointee.mBuffers.mData = UnsafeMutableRawPointer(c.scratch)
+    return n == 0 ? rackDry : noErr
+}
+
+/// v52: a rate converter for a plugin rack, one thread only (the audio thread): push any number of frames in, pull any number out.
+/// A short lead of silence sits in front, so a pull right after its push never runs dry; stereo interleaved Float32. No allocation
+/// after init. Used twice per rack that converts: the channel's rate to the rack's, and back.
+final class RackResampler {
+    static let scratchFrames = 16384
+    static let lead = 192                     // frames of silence at the input side: the converter's own look-ahead fits in it
+    let ring = FrameRing(capacity: 65536)
+    let inRate: Double, outRate: Double
+    let scratch: UnsafeMutablePointer<Float>
+    private var conv: AudioConverterRef?
+    private(set) var short = 0                // pulls that could not be filled (counted, for GET /apps)
+    init?(inRate: Double, outRate: Double) {
+        guard inRate > 0, outRate > 0 else { return nil }
+        self.inRate = inRate; self.outRate = outRate
+        func fmt(_ r: Double) -> AudioStreamBasicDescription {
+            AudioStreamBasicDescription(mSampleRate: r, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagsNativeFloatPacked,
+                                        mBytesPerPacket: 8, mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        }
+        var i = fmt(inRate), o = fmt(outRate), c: AudioConverterRef?
+        guard AudioConverterNew(&i, &o, &c) == noErr, let cc = c else { return nil }
+        conv = cc
+        var cx = UInt32(kAudioConverterSampleRateConverterComplexity_Normal)
+        AudioConverterSetProperty(cc, kAudioConverterSampleRateConverterComplexity, 4, &cx)
+        var ql = UInt32(kAudioConverterQuality_High)
+        AudioConverterSetProperty(cc, kAudioConverterSampleRateConverterQuality, 4, &ql)
+        scratch = .allocate(capacity: Self.scratchFrames * 2); scratch.initialize(repeating: 0, count: Self.scratchFrames * 2)
+        reset()
+    }
+    deinit { if let c = conv { AudioConverterDispose(c) }; scratch.deallocate() }
+    /// back to the start: the ring holds only the lead of silence
+    func reset() {
+        if let c = conv { AudioConverterReset(c) }
+        ring.clear()
+        for i in 0..<(Self.lead * 2) { scratch[i] = 0 }
+        ring.write(scratch, frames: Self.lead)
+    }
+    func push(_ src: UnsafePointer<Float>, frames: Int) { ring.write(src, frames: frames) }
+    /// exactly `frames` frames into dst; returns how many were real (the rest is silence)
+    @discardableResult func pull(_ dst: UnsafeMutablePointer<Float>, frames: Int) -> Int {
+        guard let c = conv, frames > 0 else { return 0 }
+        var made = 0
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        while made < frames {
+            var k = UInt32(frames - made)
+            var abl = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: k * 8, mData: UnsafeMutableRawPointer(dst + made * 2)))
+            let st = AudioConverterFillComplexBuffer(c, rackInput, me, &k, &abl, nil)
+            made += Int(k)
+            if k == 0 || (st != noErr && st != rackDry) || (st == rackDry && ring.fill == 0) { break }
+        }
+        if made < frames { short &+= 1; for i in (made * 2)..<(frames * 2) { dst[i] = 0 } }
+        return made
+    }
+}

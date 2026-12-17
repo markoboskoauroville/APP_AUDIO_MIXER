@@ -213,6 +213,6 @@ final class Master: ObservableObject {
 
     var json: [String: Any] {
         ["db": Double(dbValue()), "boost_db": Double(boost), "volume": Double(vol), "mute": mute, "settable": settable, "can_mute": canMute,
-         "device": device, "colour": Mixer.shared.rgb7(Master.id), "meter": [Double(meterL), Double(meterR)], "device_writes": writes, "echoes": echoes, "outside_changes": outside]
+         "device": device, "colour": Mixer.shared.rgb7(Master.id), "meter": [Double(meterL), Double(meterR)], "device_writes": writes, "echoes": echoes, "outside_changes": outside, "rack": MasterBus.shared.json]
     }
 }

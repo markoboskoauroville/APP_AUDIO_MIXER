@@ -27,6 +27,7 @@ final class DSP {
     var peakL: Float = 0, peakR: Float = 0
     var step: Float = 1.0 / 2400   // per frame: full travel in 50 ms at 48 kHz
     var chain: FXChain?            // the app's effect rack (Rack.swift); nil = straight through
+    var feed: BusFeed?             // v52: set while MASTER has plugins: the sound goes to the master bus (MasterBus.swift), not out
     // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
     var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
     var rawPeak: Float = 0
@@ -53,7 +54,10 @@ final class Strip: ObservableObject, Identifiable {
     let levels = Levels()
     var meterL: Float = 0 { didSet { if levels.l != meterL { levels.l = meterL } } }
     var meterR: Float = 0 { didSet { if levels.r != meterR { levels.r = meterR } } }
-    @Published var error = ""
+    @Published var error = ""                   // the tap and its device (build)
+    @Published var fxError = ""                 // v52: the rack (prepare); cleared by the next prepare that starts every plugin
+    var rackRate: Double = 0                    // v52: the rate the plugins run at (0 = no rack); differs from `rate` when the rack converts
+    var problem: String { [error, fxError].filter { !$0.isEmpty }.joined(separator: "; ") }   // the exclamation mark shows this
     @Published var fx: [FXUnit] = []        // the rack, in order
     @Published var removed: [Removed] = []  // v50: plugins taken out in the last eight seconds, still whole, for Undo
     var restoring = false                   // v50: its plugins are still being loaded at the start; nothing is saved meanwhile
@@ -74,6 +78,7 @@ final class Strip: ObservableObject, Identifiable {
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
     let dsp = DSP()
+    let feed = BusFeed()                     // v52: its way into the master bus
     var tapID = AudioObjectID(kAudioObjectUnknown), aggID = AudioObjectID(kAudioObjectUnknown)
     var procID: AudioDeviceIOProcID?
     var builtFor: [AudioObjectID] = [], builtOut = ""
@@ -133,6 +138,7 @@ final class Mixer: ObservableObject {
     private var lookTimer: Timer?
     func start() {
         lookTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in self?.lookAtShown() }
+        MasterBus.shared.boot()
         if Bench.on { Bench.strips() } else {
             scan()
             scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.scan() }
@@ -349,13 +355,14 @@ final class Mixer: ObservableObject {
         restored = true
         for s in strips { updateRateInfo(s, out) }
         findPanel()
+        MasterBus.shared.sync()
         apply()
     }
 
     /// v50: the plugin side shows the app it showed before; an app that has gone is no longer shown
     func findPanel() {
-        if let p = panelStrip, !strips.contains(where: { $0 === p }) { panelStrip = nil }
-        if panelStrip == nil, let id = UserDefaults.standard.string(forKey: "panelStrip"), let s = strips.first(where: { $0.id == id }) { panelStrip = s }
+        if let p = panelStrip, !rackStrips.contains(where: { $0 === p }) { panelStrip = nil }
+        if panelStrip == nil, let id = UserDefaults.standard.string(forKey: "panelStrip"), let s = rackStrips.first(where: { $0.id == id }) { panelStrip = s }
     }
 
     // MARK: the tap of one app
@@ -402,6 +409,7 @@ final class Mixer: ObservableObject {
         var p: AudioDeviceIOProcID?
         st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in
             if let c = d.chain { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
+            if let f = d.feed { f.write(outData) }
             if let b = bridge { b.push(outData) }
         }
         guard st == noErr, let pp = p else { fail(s, "no IOProc (\(st))"); return }
