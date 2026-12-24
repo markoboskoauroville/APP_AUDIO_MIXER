@@ -41,6 +41,7 @@ final class FXInput {
 /// but got no callback on it can take its host down (Mantra Resonance v12 did, exit 139).
 final class FXKey {
     var able = false                               // the unit has the input and takes our sound on it (main thread, FXStart)
+    var mono = false                               // the unit takes one channel only: the middle of both
     var reader: KeyReader?                         // nil = silence; set on the main thread, old ones are kept (Mixer.syncKeys)
     let k0: UnsafeMutablePointer<Float>, k1: UnsafeMutablePointer<Float>, zero: UnsafeMutablePointer<Float>
     var have = 0                                   // frames of the key in k0/k1 for the block being rendered
@@ -54,9 +55,35 @@ final class FXKey {
     /// audio thread, around the unit's render: the ring goes on by one block, whether the unit asks for its key or not
     @inline(__always) func begin(_ frames: Int) {
         got = 0; asked = false
-        if let r = reader { r.read(k0, k1, frames: frames); have = frames } else { have = 0 }
+        guard let r = reader else { have = 0; return }
+        r.read(k0, k1, frames: frames); have = frames
+        if mono { for i in 0..<frames { k0[i] = 0.5 * (k0[i] + k1[i]) } }
     }
     @inline(__always) func end() { peak = got; if asked { pulls &+= 1 } }
+}
+let fxKeyProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
+    guard let io = ioData else { return noErr }
+    let key = Unmanaged<FXKey>.fromOpaque(refCon).takeUnretainedValue()
+    let l = UnsafeMutableAudioBufferListPointer(io), n = Int(frames), have = min(key.have, n)
+    guard n <= FXChain.cap else { return kAudioUnitErr_TooManyFramesToProcess }
+    key.asked = true
+    if have == 0 {                                 // no source: silence in whatever format the bus has
+        for c in 0..<l.count {
+            if let p = l[c].mData { memset(p, 0, Int(l[c].mDataByteSize)) }
+            else if Int(l[c].mDataByteSize) <= FXChain.cap * 8 { l[c].mData = UnsafeMutableRawPointer(key.zero) } else { return kAudioUnitErr_FormatNotSupported }
+        }
+        return noErr
+    }
+    var pk = key.got
+    for c in 0..<l.count {                         // FXStart gave the bus one or two separate channels
+        let s = c == 0 ? key.k0 : key.k1
+        for i in 0..<have { let x = s[i]; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
+        if let p = l[c].mData { memcpy(p, s, have * 4); if have < n { memset(p + have * 4, 0, (n - have) * 4) } }
+        else { if have < n { memset(s + have, 0, (n - have) * 4) }; l[c].mData = UnsafeMutableRawPointer(s) }
+        l[c].mDataByteSize = UInt32(n * 4)
+    }
+    key.got = pk
+    return noErr
 }
 let fxInputProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
     guard let io = ioData else { return noErr }
@@ -174,8 +201,27 @@ enum FXStart {
         AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
         var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(input).toOpaque())
         if st == noErr { st = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
-        if st == noErr { st = AudioUnitInitialize(unit) }
-        return st
+        key.able = false
+        guard st == noErr else { return st }
+        guard inputs(unit) >= 2 else { return AudioUnitInitialize(unit) }
+        return startWithKey(unit, key, r)
+    }
+    /// v56: the second input always gets its callback. The format: stereo, else mono; a unit that takes neither, or will not start with
+    /// it, keeps the format it came with and gets silence there (no SIDECHAIN offered).
+    private static func startWithKey(_ unit: AudioUnit, _ key: FXKey, _ r: Double) -> OSStatus {
+        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        var own = AudioStreamBasicDescription(), z = size
+        let known = AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &own, &z) == noErr
+        var cb = AURenderCallbackStruct(inputProc: fxKeyProc, inputProcRefCon: Unmanaged.passUnretained(key).toOpaque())
+        let set = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 1, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
+        guard set == noErr else { return set }                 // no callback possible: such a unit is not started, it could crash the app
+        for ch in [UInt32(2), 1] {
+            var f = format(r, ch)
+            guard AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &f, size) == noErr else { continue }
+            if AudioUnitInitialize(unit) == noErr { key.able = true; key.mono = ch == 1; return noErr }
+        }
+        if known { AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &own, size) }
+        return AudioUnitInitialize(unit)
     }
 }
 
@@ -183,5 +229,15 @@ enum FXStart {
 enum KeyTap {
     /// audio thread, after the strip's own render (which only reads these buffers): the rack's result, else the tap's own channels
     static func write(_ ring: KeyRing, _ chain: FXChain?, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>, skip: Int) {
+        var frames = 0
+        for b in UnsafeMutableAudioBufferListPointer(outData) { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
+        guard frames > 0 else { return }
+        if let c = chain, frames <= FXChain.cap { ring.write(c.res0, c.res1, frames: frames); return }
+        let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
+        guard ins.count > skip, let a = ins[skip].mData?.assumingMemoryBound(to: Float.self) else { return }
+        let n = max(1, Int(ins[skip].mNumberChannels)), have = min(frames, Int(ins[skip].mDataByteSize) / (4 * n))
+        if n >= 2 { ring.write(a, a + 1, frames: have, stride: n); return }                                      // one interleaved buffer
+        let two = ins.count > skip + 1 && ins[skip + 1].mNumberChannels == 1 && Int(ins[skip + 1].mDataByteSize) >= have * 4
+        ring.write(a, two ? ins[skip + 1].mData?.assumingMemoryBound(to: Float.self) ?? a : a, frames: have)
     }
 }
