@@ -44,13 +44,51 @@ enum ChipClick {
     struct Act: Equatable { var flip: Bool; var open: Bool }
     static func act(_ count: Int) -> Act { count == 1 ? Act(flip: true, open: false) : (count == 2 ? Act(flip: true, open: true) : Act(flip: false, open: false)) }
 }
-/// where a plugin window goes, left edge: right of the mixer, else left of it, else (no room) clamped to the screen
+/// v55: where a plugin window goes (Cocoa numbers, y up). Places in this order: right of the mixer, left of it, below, above.
+/// A place no other plugin window lies on is taken first; none free = cascade. No side holds the window whole: on the screen,
+/// with the slot column of the strip it was opened from left uncovered.
 enum Beside {
     static let gap: CGFloat = 10
-    static func x(mixer: (min: CGFloat, max: CGFloat), screen: (min: CGFloat, max: CGFloat), width: CGFloat, step: CGFloat) -> CGFloat {
-        for k in [step, 0] where mixer.max + gap + k + width <= screen.max { return max(screen.min, mixer.max + gap + k) }
-        for k in [step, 0] where mixer.min - gap - k - width >= screen.min { return mixer.min - gap - k - width }
-        return max(screen.min, min(mixer.max + gap + step, screen.max - width))
+    static func overlap(_ a: CGRect, _ b: CGRect) -> Bool { a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY }
+    static func place(size: CGSize, screen: CGRect, mixer: CGRect, column: CGRect?, others: [CGRect], step: CGFloat) -> CGRect {
+        let w = size.width, h = size.height
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
+        func clampX(_ x: CGFloat) -> CGFloat { max(screen.minX, min(x, screen.maxX - w)) }
+        func clampY(_ y: CGFloat) -> CGFloat { max(screen.minY, min(y, screen.maxY - h)) }
+        func inside(_ r: CGRect) -> Bool { r.minX >= screen.minX && r.maxX <= screen.maxX && r.minY >= screen.minY && r.maxY <= screen.maxY }
+        /// the allowed place on the screen, on no other plugin window, nearest to the wished one
+        func free(_ wish: CGRect, _ allowed: (CGRect) -> Bool) -> CGRect? {
+            let xs = [wish.minX, screen.minX, screen.maxX - w] + others.flatMap { [$0.maxX + gap, $0.minX - gap - w] }
+            let ys = [wish.minY, screen.minY, screen.maxY - h] + others.flatMap { [$0.minY - gap - h, $0.maxY + gap] }
+            var best: CGRect? = nil, near = CGFloat.greatestFiniteMagnitude
+            for x in xs {
+                for y in ys {
+                    let r = at(x, y), d = (x - wish.minX) * (x - wish.minX) + (y - wish.minY) * (y - wish.minY)
+                    if d < near, inside(r), allowed(r), !others.contains(where: { overlap($0, r) }) { best = r; near = d }
+                }
+            }
+            return best
+        }
+        let top = clampY(mixer.maxY - h), along = clampX(column?.minX ?? mixer.minX)
+        let sides: [(wish: CGRect, side: (CGRect) -> Bool)] = [
+            (at(mixer.maxX + gap, top), { $0.minX >= mixer.maxX + gap }),
+            (at(mixer.minX - gap - w, top), { $0.maxX <= mixer.minX - gap }),
+            (at(along, mixer.minY - gap - h), { $0.maxY <= mixer.minY - gap }),
+            (at(along, mixer.maxY + gap), { $0.minY >= mixer.maxY + gap })]
+        for s in sides { if let r = free(s.wish, s.side) { return r } }
+        for (i, s) in sides.enumerated() where inside(s.wish) && s.side(s.wish) {     // every place taken: cascade
+            let r = s.wish.offsetBy(dx: i == 1 ? -step : step, dy: -step)
+            return inside(r) && s.side(r) ? r : s.wish
+        }
+        let y = clampY(mixer.maxY - step - h)                                          // no side holds it
+        guard let c = column else { return at(clampX(mixer.maxX + gap + step), y) }
+        let right = c.maxX + gap, left = c.minX - gap - w
+        let x: CGFloat
+        if right + w <= screen.maxX { x = right }
+        else if left >= screen.minX { x = left }
+        else { x = screen.maxX - c.maxX >= c.minX - screen.minX ? screen.maxX - w : screen.minX }
+        if let r = free(at(x, top), { !overlap($0, c) }) { return r }
+        return at(clampX(x + (x >= c.minX ? step : -step)), y)
     }
 }
 /// v54: writing on a slot. Colours are sRGB 0...1; white where it reads 4.5 : 1 or more, else black (which then reads over 4.6)

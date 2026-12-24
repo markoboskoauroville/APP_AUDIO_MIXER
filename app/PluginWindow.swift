@@ -112,11 +112,11 @@ final class PluginWindows: NSObject, NSWindowDelegate {
             guard let self, let x, sz != x.u.viewSize else { return }
             let was = self.covers(x.window)
             x.u.viewSize = sz; self.fit(x)
-            if !was, self.covers(x.window) { self.place(x.window, x.step) }      // grown over the mixer: put beside it again
+            if !was, self.covers(x.window) { self.place(x) }                     // grown over the mixer or a neighbour: put again
         }
         fit(x)
         x.step = CGFloat(wins.count - 1) * 26
-        place(w, x.step)
+        place(x)
         w.level = level
         if Bench.on { w.ignoresMouseEvents = true; w.orderBack(nil); return }      // the bench never comes forward
         front(w)
@@ -134,16 +134,32 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         x.room.frame = NSRect(x: 0, y: 0, width: max(width, size.width), height: size.height)
         x.guest.view?.setFrameOrigin(NSPoint(x: max(0, ((width - size.width) / 2).rounded(.down)), y: 0))
     }
-    /// beside the mixer, its top in line with the mixer's; every further one a step down and to the side. v54: right of the mixer
-    /// where there is room, else LEFT of it, never over it. No room on either side: as far right as the screen goes (open).
-    private func place(_ w: NSWindow, _ step: CGFloat) {
+    /// v55: the place is Beside's (Logic.swift): right of the mixer, left, below, above, never over another plugin window
+    /// while a free place is left; none holds it: the slot column of its strip stays uncovered
+    private func place(_ x: Win) {
+        let w = x.window
         guard let screen = (Shell.shared.window?.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let main = Shell.shared.window?.frame ?? screen, width = w.frame.width
-        let x = Beside.x(mixer: (main.minX, main.maxX), screen: (screen.minX, screen.maxX), width: width, step: step)
-        let top = max(screen.minY + w.frame.height, min(main.maxY - step, screen.maxY))
-        w.setFrameTopLeftPoint(NSPoint(x: x, y: top))
+        let r = Beside.place(size: w.frame.size, screen: screen, mixer: Shell.shared.window?.frame ?? screen, column: column(x.u), others: others(w), step: x.step)
+        w.setFrameOrigin(r.origin)
     }
-    private func covers(_ w: NSWindow) -> Bool { Shell.shared.window.map { $0.frame.intersects(w.frame) } ?? false }
+    private func others(_ w: NSWindow) -> [CGRect] { wins.values.map(\.window).filter { $0 !== w && !$0.isMiniaturized }.map(\.frame) }
+    /// where the slots of the effect's strip stand on the screen, over the mixer's whole height (nil: not in the window)
+    private func column(_ u: FXUnit) -> CGRect? {
+        guard let main = Shell.shared.window, let root = main.contentView else { return nil }
+        func find(_ v: NSView) -> ChipMouseView? {
+            if let c = v as? ChipMouseView, c.u === u { return c }
+            for s in v.subviews { if let c = find(s) { return c } }
+            return nil
+        }
+        guard let chip = find(root) else { return nil }
+        let r = main.convertToScreen(chip.convert(chip.bounds, to: nil))
+        let button: CGFloat = 18                           // the window button and the x, left and right of the name (FXSlot)
+        let c = CGRect(x: r.minX - button, y: main.frame.minY, width: r.width + 2 * button, height: main.frame.height)
+        return c.intersects(main.frame) ? c : nil
+    }
+    private func covers(_ w: NSWindow) -> Bool {
+        (Shell.shared.window.map { Beside.overlap($0.frame, w.frame) } ?? false) || others(w).contains { Beside.overlap($0, w.frame) }
+    }
     private func front(_ w: NSWindow) {
         guard !Bench.on else { return }
         if w.isMiniaturized { w.deminiaturize(nil) }

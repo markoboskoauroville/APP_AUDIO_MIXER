@@ -433,9 +433,16 @@ eq(MasterRoute.take(fill: 200, need: 512, playing: true, most: 3072).take, 200, 
 eq(MasterRoute.take(fill: 10000, need: 512, playing: true, most: 3072).drop, 10000 - 512 - 3072, "bus: the delay stays bounded")
 
 // v54
-eq(Beside.x(mixer: (0, 760), screen: (0, 2560), width: 480, step: 0), 770, "beside: right of the mixer")
-eq(Beside.x(mixer: (1800, 2560), screen: (0, 2560), width: 480, step: 26), 1284, "beside: at the right edge, left of it")
-eq(Beside.x(mixer: (40, 2520), screen: (0, 2560), width: 500, step: 0), 2060, "beside: no room, clamped")
+let scr = CGRect(x: 0, y: 0, width: 2560, height: 1415), plug = CGSize(width: 500, height: 228)
+func beside(_ m: CGRect, _ others: [CGRect] = [], column: CGRect? = nil) -> CGRect { Beside.place(size: plug, screen: scr, mixer: m, column: column, others: others, step: 26) }
+let atLeft = CGRect(x: 0, y: 200, width: 760, height: 690), one = beside(atLeft)
+eq(one.origin, CGPoint(x: 770, y: 662), "beside: right of the mixer")
+eq(beside(CGRect(x: 1800, y: 200, width: 760, height: 690)).minX, 1290, "beside: at the right edge, left of it")
+eq(Beside.overlap(beside(atLeft, [one]), one), false, "beside: the second not over the first")
+eq(beside(CGRect(x: 40, y: 915, width: 2480, height: 500)).maxY, 905, "beside: no side room, below")
+eq(beside(CGRect(x: 40, y: 0, width: 2480, height: 500)).minY, 510, "beside: no side room, above")
+let col = CGRect(x: 2321, y: 0, width: 174, height: 1415)
+eq(Beside.overlap(beside(CGRect(x: 40, y: 0, width: 2480, height: 1415), column: col), col), false, "beside: no place, the slot column free")
 yes(stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { r in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { g in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { b in SlotInk.ratio(SlotInk.on([r, g, b]), [r, g, b]) >= 4.5 } } }, "slot ink: 4.5 : 1 on every colour")
 
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)
