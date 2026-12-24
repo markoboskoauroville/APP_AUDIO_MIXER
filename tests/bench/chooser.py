@@ -14,7 +14,10 @@ def write(t):
     for c in t: key((c, 49 if c == ' ' else 0))
 def rack(app): return strip()['fx'] if app == APP else call('/status')['master']['rack']['fx']
 def clear(app):
+    """an empty rack, and the UNDO button gone too: it stands for 8 s right where + FX is looked for, and a click on it brings the plug-in back"""
+    had = bool(rack(app))
     while rack(app): fx('remove', app=app, index=0)
+    if had: time.sleep(8.5)
 def want(t):
     """what must be left, counted here and not by the app: name or maker holds every word"""
     return [e['name'] for e in call('/effects')['effects'] if all(w in e['name'].lower() or w in e['maker'].lower() for w in t.lower().split())]
@@ -64,7 +67,7 @@ def strips(shot):
             check(c['ok'] - a['ok'] > 50 and c['bad'] == 0, 'strip: the sound runs through the chain of two, no error', (a, c))
             free = c['peak_out']; fx('bypass', index=1); time.sleep(1)
             check(strip()['fx'][1]['bypass'] is True and strip()['rack']['peak_out'] > max(0.01, 2 * free), 'strip: the added high-pass takes the 440 Hz sine down (bypassed, it is back)', (free, strip()['rack']['peak_out']))
-        clear(app)
+        while rack(app): fx('remove', app=app, index=0)
 
 def side():
     """the big + of the plugin side: the same chooser"""
