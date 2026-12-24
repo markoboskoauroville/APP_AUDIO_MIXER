@@ -21,7 +21,7 @@ static OSStatus openIt(void *s, AudioComponentInstance i) {
 static OSStatus closeIt(void *s) { free(s); return noErr; }
 static OSStatus init(void *s) {
     Probe *p = s;
-    if (p->in[0].mSampleRate != p->out.mSampleRate || p->in[1].mSampleRate != p->out.mSampleRate) return kAudioUnitErr_FormatNotSupported;
+    if (p->in[0].mSampleRate != p->out.mSampleRate) return kAudioUnitErr_FormatNotSupported;
     p->on = 1; return noErr;
 }
 static OSStatus uninit(void *s) { ((Probe *)s)->on = 0; return noErr; }

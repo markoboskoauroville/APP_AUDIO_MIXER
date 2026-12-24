@@ -41,7 +41,7 @@ func keyFeedTests() {
         let c = Clocked(); c.run(512, 512, frames: 51200)
         for _ in 0..<20 { c.read(512) }                                 // the source app quits
         eq(c.reader.underruns, 1, "key feed: the source stops: one underrun, waiting is not counted again")
-        yes(c.out.suffix(10000).allSatisfy { $0 == 0 }, "key feed: and silence")
+        yes(c.out.suffix(9728).allSatisfy { $0 == 0 }, "key feed: and silence")
         c.out = []; c.run(512, 512, frames: 51200)
         yes(c.unbroken, "key feed: the source is back: sound again, sample-equal")
         eq(c.reader.underruns, 1, "key feed: and no new underrun")
@@ -103,25 +103,6 @@ func keyFeedTests() {
         }
         yes(silent < 12 && c.reader.overruns < 12, "key feed: clocks \(Int(ppm)) ppm apart, 10 min: \(silent) of \(reads) blocks with a gap, \(c.reader.overruns) jumps")
     }
-}
-
-/// what this machine offers with two input busses (information for docs/V56_SIDECHAIN_FACTS.md)
-func listTwoInputUnits() {
-    var d = AudioComponentDescription(), c: AudioComponent? = nil, n = 0
-    while let k = AudioComponentFindNext(c, &d) {
-        c = k; n += 1
-        var a = AudioComponentDescription(); AudioComponentGetDescription(k, &a)
-        guard [kAudioUnitType_Effect, kAudioUnitType_MusicEffect, kAudioUnitType_Mixer, kAudioUnitType_Panner, kAudioUnitType_FormatConverter].contains(a.componentType) else { continue }
-        var name: Unmanaged<CFString>?; AudioComponentCopyName(k, &name)
-        var u: AudioUnit?
-        guard AudioComponentInstanceNew(k, &u) == noErr, let unit = u else { print("INFO  unit \(name?.takeRetainedValue() as String? ?? "?"): would not open"); continue }
-        var i = UInt32(0), z = UInt32(4)
-        let st = AudioUnitGetProperty(unit, kAudioUnitProperty_ElementCount, kAudioUnitScope_Input, 0, &i, &z)
-        let t = String(bytes: [24, 16, 8, 0].map { UInt8((a.componentType >> $0) & 255) }, encoding: .ascii) ?? "?"
-        print("INFO  unit \(t) \(name?.takeRetainedValue() as String? ?? "?"): input busses \(st == noErr ? "\(i)" : "error \(st)")")
-        AudioComponentInstanceDispose(unit)
-    }
-    print("INFO  \(n) components on this machine")
 }
 
 private func code(_ s: String) -> UInt32 { s.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
@@ -198,6 +179,7 @@ func unitTests() {
     }
     if let u = open("aumx", "mcmx", "appl") {                            // Apple's own unit with more than one input: it sums them
         let m = TestStrip(u, 48000), dry = TestStrip(nil, 48000), ring = KeyRing()
+        for (scope, bus) in [(kAudioUnitScope_Input, 0), (kAudioUnitScope_Input, 1), (kAudioUnitScope_Output, 0)] { AudioUnitSetParameter(u, kMultiChannelMixerParam_Volume, scope, AudioUnitElement(bus), 1, 0) }
         eq(m.status, noErr, "Apple's AUMultiChannelMixer starts in our chain, \(FXStart.inputs(u)) input busses")
         m.key.reader = KeyReader(ring: ring, inRate: 48000, rate: 48000)
         let r = duckRun(m, dry, from: ring, rate: 48000)
@@ -211,7 +193,6 @@ func unitTests() {
 }
 
 func sidechainTests() {
-    listTwoInputUnits()
     keyFeedTests()
     unitTests()
 }

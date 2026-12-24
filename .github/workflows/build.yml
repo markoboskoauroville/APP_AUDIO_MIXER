@@ -15,11 +15,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: One title only
         run: ./check_one_title.sh
-      - name: Throw-away, what the SDK says
-        run: |
-          H=$(xcrun --show-sdk-path)/System/Library/Frameworks
-          grep -h -B14 'AudioDeviceCreateIOProcIDWithBlock' $H/CoreAudio.framework/Headers/AudioHardware.h | sed 's/^/SDK1 /' | head -40
-          grep -h -B22 'enabled' $H/AudioToolbox.framework/Headers/AUAudioUnit.h | grep -A25 -i 'isEnabled\|whether the bus' | sed 's/^/SDK2 /' | head -40
       - name: Test unit with two input busses
         run: tests/probe/install.sh
       - name: Logic tests
