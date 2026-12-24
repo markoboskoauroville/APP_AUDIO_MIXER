@@ -19,7 +19,13 @@ final class Push {
         let c: NWConnection; var waiting = 0; var buf = Data()
         init(_ c: NWConnection) { self.c = c }
     }
-    private var clients: [ObjectIdentifier: Client] = [:]        // main thread only, as everything here except listen()
+    private var clients: [ObjectIdentifier: Client] = [:] {      // main thread only, as everything here except listen()
+        didSet {                                                 // while a remote listens macOS may not slow the meter clock down (App Nap: the mixer is mostly behind other windows)
+            if !clients.isEmpty, awake == nil { awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "a remote shows the meters") }
+            else if clients.isEmpty, let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil }
+        }
+    }
+    private var awake: NSObjectProtocol?
     private var sentStrips: [String: Data] = [:], sentOrder: [String] = [], sentMaster = Data(), sentRest = Data()
     private(set) var meterFrames = 0, dropped = 0
     var json: [String: Any] { ["clients": clients.count, "meter_frames": meterFrames, "meter_frames_dropped": dropped] }
