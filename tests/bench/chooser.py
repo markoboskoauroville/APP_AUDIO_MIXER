@@ -25,8 +25,9 @@ def plus(app, x0, x1):
     y = next((y for y in range(180, 330, 3) if any(ANCHOR in t for t in call('/bench/menu', {'x': x, 'y': y}).get('items') or [])), None)
     if y is None: return None
     for d in (24, 28, 20, 32):
-        call('/bench/click', {'x': x, 'y': y + d})
+        r = call('/bench/click', {'x': x, 'y': y + d})
         if until(lambda: box(), 1.5): return x, y + d
+        print('info  no chooser after a click at', x, y + d, r, call('/bench/windows'))
     return None
 
 def strips(shot):
@@ -65,7 +66,8 @@ def strips(shot):
 
 def side():
     """the big + of the plugin side: the same chooser"""
-    call('/bench/size', {'w': 1100, 'h': 690}); call('/ui', {'drawer': True}); time.sleep(1.5)
+    fx(add=ANCHOR); until(lambda: len(strip()['fx']) == 1)
+    call('/bench/size', {'w': 1100, 'h': 690}); call('/ui', {'drawer': True}); fx('open', index=0); time.sleep(1.5)
     u = call('/ui'); x = u['mixer_width'] + (1100 - u['mixer_width']) / 2
     for y in range(50, 80, 6):
         call('/bench/click', {'x': x, 'y': y})

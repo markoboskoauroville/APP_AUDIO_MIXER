@@ -31,14 +31,16 @@ jobs:
         run: python3 tests/bench/chooser.py "build/$APP.app"
         timeout-minutes: 3
       - name: Pack
+        if: ${{ !cancelled() }}
         run: cd build && ditto -c -k --keepParent "$APP.app" app.zip
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: app
           path: build/app.zip
           retention-days: 3
       - name: Release (Latest)
-        if: ${{ !contains(github.event.head_commit.message || '', 'candidate') }}
+        if: ${{ success() && !contains(github.event.head_commit.message || '', 'candidate') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
