@@ -22,9 +22,11 @@ def want(t):
 def plus(app, x0, x1):
     """+ FX of a strip: it stands right under the slot of the one plug-in in the rack (found by the slot's own mouse area)"""
     x = (x0 + x1) // 2
-    y = next((y for y in range(180, 330, 3) if any(ANCHOR in t for t in call('/bench/menu', {'x': x, 'y': y}).get('items') or [])), None)
-    if y is None: return None
-    for d in (24, 28, 20, 32):
+    def slot(): return next((y for y in range(180, 330, 3) if any(ANCHOR in t for t in call('/bench/menu', {'x': x, 'y': y}).get('items') or [])), None)
+    for d in (26, 29, 23, 26):
+        until(lambda: (lambda a: time.sleep(0.3) or (a is not None and a == slot()))(slot()), 5)      # the strip has come to rest (the runner lays it out late)
+        y = slot()
+        if y is None: continue
         r = call('/bench/click', {'x': x, 'y': y + d})
         if until(lambda: box(), 1.5): return x, y + d
         print('info  no chooser after a click at', x, y + d, r, call('/bench/windows'))
