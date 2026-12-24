@@ -2,7 +2,7 @@
 // representing Gullfoss and at the top is the plus. This stripe is always going together with user interface I can collapse
 // user interface through the strap There should be kind of greater than sign which is looking down when the UI is open".
 // Each plugin is ONE card: its stripe, and attached under it its own interface. Plain AppKit: the interfaces are real AppKit views
-// (Cocoa, OpenGL, Metal), and SwiftUI's scroll view did not scroll them (v8). Closing a card hides its interface and keeps it
+// (Cocoa, OpenGL, Metal), and SwiftUI's scroll view did not scroll them (v8). v53: a card gives its view to PluginWindow. Closing a card hides its interface and keeps it
 // alive; changing to another app takes the card out of the window and keeps it too. The sound is never touched here.
 import SwiftUI
 import AppKit
@@ -66,9 +66,8 @@ final class RackCard: NSView {
     let pane = ThickScroll(.plugin)
     private let room = FlippedView()                      // holds the plugin's own view
     private let wait = NSTextField(labelWithString: "Opening…")
-    private(set) var guest: NSView?
-    private var watching: [Any] = []
-    private var measuring = false
+    private let box = PluginGuest()
+    var guest: NSView? { box.view }
     var spot = RackMath.Spot(y: 0, height: 36, stripe: 36, pane: 0, hbar: false)
     override var isFlipped: Bool { true }
 
@@ -90,41 +89,20 @@ final class RackCard: NSView {
 
     /// the interface comes in once and stays; only `drop` takes it out
     func attach() {
-        guard guest == nil, let c = u.vc else { return }
-        let v = c.view
-        guest = v; wait.isHidden = true
-        v.autoresizingMask = []
-        v.setFrameOrigin(.zero); room.addSubview(v)
-        let nc = NotificationCenter.default
-        for x in [v] + v.subviews {                        // a plugin that changes its own size (FabFilter's sizes, a fold-out panel)
-            x.postsFrameChangedNotifications = true
-            watching.append(nc.addObserver(forName: NSView.frameDidChangeNotification, object: x, queue: .main) { [weak self] n in self?.grown(n.object as? NSView) })
-        }
-        watching.append(c.observe(\.preferredContentSize, options: [.new]) { [weak self] c, _ in
-            let p = c.preferredContentSize
-            guard p.width >= 50, p.height >= 50 else { return }
-            DispatchQueue.main.async { if let v = self?.guest, v.frame.size != p { v.setFrameSize(p) } }
-        })
-    }
-    /// after the plugin's own code has finished: take its new size and lay the rack out again
-    private func grown(_ x: NSView?) {
-        guard !measuring else { return }
-        measuring = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let v = self.guest else { return }
-            if let x, x !== v, v.subviews.count == 1, x.frame.width >= 50, x.frame.height >= 50, x.frame.size != v.frame.size {
-                v.autoresizesSubviews = false; v.setFrameSize(x.frame.size); v.autoresizesSubviews = true
-            }
-            self.measuring = false
-            let sz = v.frame.size
-            if sz.width >= 50, sz.height >= 50, sz != self.u.viewSize { self.u.viewSize = sz; RackHost.shared.lay() }
+        guard guest == nil, !u.floating, let c = u.vc else { return }
+        wait.isHidden = true
+        box.take(c, into: room) { [weak self] sz in
+            guard let self, sz != self.u.viewSize else { return }
+            self.u.viewSize = sz; RackHost.shared.lay()
         }
     }
-    func drop() {
-        for w in watching { if let k = w as? NSKeyValueObservation { k.invalidate() } else { NotificationCenter.default.removeObserver(w) } }
-        watching = []
-        guest?.removeFromSuperview(); guest = nil
+    /// v53: its interface is in a window of its own: the card says so, and takes it back afterwards
+    func away(_ on: Bool) {
+        if on { drop() }
+        guard guest == nil else { return }
+        wait.stringValue = on ? "Open in its own window" : "Opening…"; wait.isHidden = false
     }
+    func drop() { box.drop() }
     var item: RackMath.Item { .init(open: u.open, size: guest == nil ? CGSize(width: 100, height: 44) : u.viewSize) }
 
     func put(_ p: RackMath.Spot, width: CGFloat) {
@@ -189,7 +167,8 @@ final class RackHost: NSView {
             if c.info.n != k + 1 { c.info.n = k + 1 }
             if c.info.count != now.count { c.info.count = now.count }
             if c.superview !== doc { doc.addSubview(c) }
-            if u.open { if u.vc == nil { m.loadView(u) } else { c.attach() } }
+            c.away(u.floating)
+            if u.open && !u.floating { if u.vc == nil { m.loadView(u) } else { c.attach() } }
         }
         lay()
     }
@@ -244,9 +223,10 @@ extension Mixer {
                 if c.view.frame.size != sz { c.view.setFrameSize(sz) }
                 u.viewSize = sz; u.vc = c; u.loading = false
                 // the very first time there is no divider yet: give the plugin the width it needs, if the window has it
-                if SplitStore.shared.wish <= 0, let w = Shell.shared.window?.contentView?.bounds.width {
+                if !u.floating, SplitStore.shared.wish <= 0, let w = Shell.shared.window?.contentView?.bounds.width {
                     SplitStore.shared.set(Split.mixer(wish: max(1, w - Split.handle - sz.width - 2 * RackMath.edge - 2 * Drawer.margin), window: w), keep: true)
                 }
+                PluginWindows.shared.arrived(u)
                 RackHost.shared.refresh()
             }
         }

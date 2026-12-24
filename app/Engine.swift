@@ -340,7 +340,7 @@ final class Mixer: ObservableObject {
         for s in strips where groups[s.id] == nil {
             if s.sounding { s.sounding = false }
             if s.tapID != kAudioObjectUnknown { teardown(s) }
-            if Date().timeIntervalSince(s.lastSound) > 600 { strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes
+            if Date().timeIntervalSince(s.lastSound) > 600 { s.fx.forEach { PluginWindows.shared.close($0) }; strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes
         }
         // v14: every app keeps its place (and so its E16 knob) for good: a new app goes to the end, nothing shifts when
         // another app starts or stops sounding. Until v13 the strips were sorted by name, so a new app pushed the others

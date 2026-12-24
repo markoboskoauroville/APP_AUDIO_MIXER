@@ -24,6 +24,7 @@ final class FXUnit: ObservableObject, Identifiable {
     @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
     @Published var presetNames: [String] = []
     @Published var open = false                   // v50: its interface is shown under its stripe; remembered with the rack
+    @Published var floating = false               // v53: its interface is in a window of its own (not remembered)
     @Published var changed = false                // v50: the settings are no longer those of `preset` (Snapshots.swift, watch)
     @Published var note = ""                      // a short word in the stripe ("Snapshot 3 taken")
     @Published var undo: SnapUndo?
@@ -175,7 +176,7 @@ extension Mixer {
         return fxList.first { $0.name.lowercased() == l } ?? fxList.first { ($0.manufacturerName + " " + $0.name).lowercased().contains(l) }
     }
 
-    func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, open: Bool = false, preset: String = "", trusted: Bool = false, save: Bool = true, then: (() -> Void)? = nil) {
+    func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, open: Bool = false, preset: String = "", trusted: Bool = false, save: Bool = true, window: Bool = false, then: (() -> Void)? = nil) {
         let desc = c.audioComponentDescription, name = c.name
         AVAudioUnit.instantiate(with: desc, options: []) { av, _ in
             DispatchQueue.main.async {
@@ -188,7 +189,8 @@ extension Mixer {
                 if !preset.isEmpty, u.presetNames.contains(preset) { u.preset = preset; self.watch(u, after: 0.5, trusted: trusted) }
                 if save {
                     self.saveRack(s)
-                    if self.drawerOpen { self.openEffect(s, u) }            // at the end of the chain, and brought into view
+                    if window { PluginWindows.shared.open(s, u) }           // v53: added from a slot: its window
+                    else if self.drawerOpen { self.openEffect(s, u) }       // at the end of the chain, and brought into view
                 }
                 then?()
             }
@@ -196,6 +198,7 @@ extension Mixer {
     }
     func removeEffect(_ s: Strip, _ u: FXUnit) {
         guard let i = s.fx.firstIndex(where: { $0 === u }) else { return }
+        PluginWindows.shared.close(u)                            // v53: its window before everything else
         s.fx.remove(at: i)
         s.removed.append(Removed(unit: u, index: i))             // v50: kept whole for eight seconds, for Undo
         prepare(s)                                               // the sound goes past it first
@@ -311,13 +314,13 @@ extension Mixer {
     }
 }
 
-/// the small view of a rack inside a strip: one chip per effect (click = its window, right click = bypass / remove) and the + menu
+/// the small view of a rack inside a strip, MASTER too: one slot per effect (v53) and the + menu
 struct RackView: View {
     @ObservedObject var s: Strip
     let tint: Color
     var body: some View {
         VStack(spacing: 2) {
-            ForEach(s.fx) { u in FXChip(s: s, u: u, tint: tint) }
+            ForEach(s.fx) { u in FXSlot(s: s, u: u, tint: tint) }
             if let r = s.removed.last {
                 Button { Mixer.shared.undoRemove(s) } label: {
                     HStack(spacing: 3) { Image(systemName: "arrow.uturn.backward"); Text("UNDO") }.font(.system(size: 9, weight: .bold)).foregroundStyle(K.accent)
@@ -325,9 +328,9 @@ struct RackView: View {
                 }.buttonStyle(.plain).pressHover().help("Put \(r.unit.short) back, with its settings")
             }
             Menu {
-                if let p = Mixer.patchWork { Button("Blue Cat PatchWork (rack)") { Mixer.shared.addEffect(s, p) }; Divider() }
+                if let p = Mixer.patchWork { Button("Blue Cat PatchWork (rack)") { Mixer.shared.addEffect(s, p, window: true) }; Divider() }
                 ForEach(Mixer.fxMakers, id: \.self) { mk in
-                    Menu(mk) { ForEach(Mixer.fxList.filter { $0.manufacturerName == mk }, id: \.self) { c in Button(c.name) { Mixer.shared.addEffect(s, c) } } }
+                    Menu(mk) { ForEach(Mixer.fxList.filter { $0.manufacturerName == mk }, id: \.self) { c in Button(c.name) { Mixer.shared.addEffect(s, c, window: true) } } }
                 }
             } label: { Text("+ FX").font(.system(size: 9, weight: .bold)) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 70, height: 16)
@@ -335,17 +338,32 @@ struct RackView: View {
         }
     }
 }
-struct FXChip: View {
+/// v53: one effect's place in a strip: [window: open / close][name: click = bypass][x: remove, with UNDO]. All that can be done
+/// with an effect is done here, with the plugin side closed (the Effects slot of a Fairlight strip, its controls always shown).
+struct FXSlot: View {
     @ObservedObject var s: Strip
     @ObservedObject var u: FXUnit
     let tint: Color
     var body: some View {
-        // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin. To delete plugin, it's right mouse button.")
-        Text(u.short).font(.system(size: 9, weight: .semibold)).lineLimit(1).padding(.horizontal, 3).frame(width: 70, height: 16)
-            .background(u.bypass ? Color(white: 0.27) : tint.opacity(0.75), in: RoundedRectangle(cornerRadius: 3))
-            .foregroundStyle(u.bypass ? Color(white: 0.66) : .white)
-            .pressHover()
-            .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass))
+        let ink = u.bypass ? Color(white: 0.66) : Color.white
+        HStack(spacing: 0) {
+            end("macwindow", ink: u.floating ? Color.black.opacity(0.8) : ink, fill: u.floating ? K.accent : .clear,
+                help: "\(u.floating ? "Close" : "Open") \(u.short) window") { PluginWindows.shared.toggle(s, u) }
+            // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin.")
+            Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass))
+            end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
+        }
+        .frame(height: 18)
+        .background(u.bypass ? Color(white: 0.27) : tint.opacity(0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .padding(.horizontal, 6)
+    }
+    private func end(_ symbol: String, ink: Color, fill: Color, help: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(ink).frame(width: 18, height: 18)
+                .background(fill).contentShape(Rectangle())
+        }.buttonStyle(.plain).pressHover().help(help).accessibilityLabel(help)
     }
 }
 struct Removed { let unit: FXUnit; let index: Int }
@@ -370,7 +388,7 @@ final class ChipMouseView: NSView {
         guard let s, let u, !e.modifierFlags.contains(.control), bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
         let a = ChipClick.act(e.clickCount)
         if a.flip { Mixer.shared.toggleBypass(s, u) }
-        if a.open { Mixer.shared.openEffect(s, u) }
+        if a.open { PluginWindows.shared.open(s, u) }
     }
     override func rightMouseDown(with e: NSEvent) { popMenu() }
     func makeMenu() -> NSMenu? {
@@ -381,6 +399,6 @@ final class ChipMouseView: NSView {
     }
     private func popMenu() { makeMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 3), in: self) }
     @objc func remove() { if let s, let u { Mixer.shared.removeEffect(s, u) } }
-    @objc func open() { if let s, let u { Mixer.shared.openEffect(s, u) } }
+    @objc func open() { if let s, let u { PluginWindows.shared.open(s, u) } }
     override func accessibilityPerformPress() -> Bool { if let s, let u { Mixer.shared.toggleBypass(s, u); return true }; return false }
 }

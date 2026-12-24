@@ -115,7 +115,9 @@ extension Mixer {
         let c = !b.isEqual(to: now); if c != u.changed { u.changed = c }
     }
     /// twice a second is not needed: every 2 s, only for the rack on the screen
-    func lookAtShown() { if drawerOpen, let s = panelStrip { for u in s.fx where u.base != nil { look(u) } } }
+    func lookAtShown() {
+        for u in (drawerOpen ? panelStrip?.fx ?? [] : []) + PluginWindows.shared.units where u.base != nil { look(u) }
+    }
 }
 
 extension FXUnit {

@@ -91,7 +91,7 @@ final class Api {
         let m = Mixer.shared
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
-                "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass, "open": $0.open, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any] },
+                "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any] },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
@@ -118,7 +118,7 @@ final class Api {
                     "view": c.guest.map { NSStringFromRect($0.frame) } ?? "", "pane_hidden": c.pane.isHidden, "side_bar": bar(c.pane, up: false)]
         }
         return ["window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
-                "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards]
+                "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards, "windows": PluginWindows.shared.json]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
@@ -133,8 +133,8 @@ final class Api {
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name} or {app, index, do: open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, do: undo} (within 8 s)  the rack of one app; snapshot = a picture named Snapshot N (v50)",
-                         "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50)",
+                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53)",
                          "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state, permission text, window {shown, top}, master, e16",
@@ -276,15 +276,16 @@ final class Api {
             guard let q = r.body["app"] as? String, let s = (q.lowercased() == Master.id ? m.masterRack : m.find(q)) else { return fail("no such app; GET /apps lists them", 404) }
             if let a = r.body["add"] as? String {
                 guard let c = Mixer.findEffect(a) else { return fail("no such effect; GET /effects lists them", 404) }
-                m.addEffect(s, c)
+                m.addEffect(s, c, window: r.body["window"] as? Bool ?? false)
             }
             let i = (r.body["index"] as? NSNumber)?.intValue ?? -1
             if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
                 let u = s.fx[i]
                 if act == "remove" { m.removeEffect(s, u) } else if act == "bypass" { m.toggleBypass(s, u) } else if act == "open" { m.openEffect(s, u) }
+                else if act == "window" { PluginWindows.shared.open(s, u) } else if act == "close" { PluginWindows.shared.close(u) }
                 else if act == "toggle" { m.toggleOpen(s, u) } else if act == "up" || act == "down" { m.moveEffect(s, u, by: act == "up" ? -1 : 1) }
                 else if act == "snapshot" { m.takeSnapshot(u) } else if act == "recall", let n = r.body["name"] as? String { m.recallPreset(u, n) }
-                else { return fail("do: open, toggle, bypass, remove, up, down, snapshot, recall (with name)") }
+                else { return fail("do: window, close, open, toggle, bypass, remove, up, down, snapshot, recall (with name)") }
             }
             if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
             return json(["ok": true, "app": strip(s)])

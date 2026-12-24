@@ -22,7 +22,7 @@ final class Selection: ObservableObject {
             guard let self, let sel = self.id else { return e }
             // only in this app's own mixer window or panel, never while typing in a text field
             if let r = e.window?.firstResponder, r is NSTextView { return e }
-            if e.window?.identifier?.rawValue == "aam.processing" { return e }
+            if let i = e.window?.identifier?.rawValue, i == "aam.processing" || i == PluginWindows.identifier { return e }
             // v50: keys and wheel over the plugin side belong to the plugins, the thick scroller and a sideways swipe to the mixer
             if e.type == .keyDown, RackHost.shared.owns(e.window?.firstResponder as? NSView) { return e }
             if e.type == .scrollWheel, !self.faderTakes(e) { return e }

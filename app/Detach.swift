@@ -140,6 +140,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
         onTop = on; UserDefaults.standard.set(on, forKey: "onTop")
         window?.level = on ? .floating : .normal
         enforceOneTitle()
+        PluginWindows.shared.relevel()
     }
 
     func showWindow() {
