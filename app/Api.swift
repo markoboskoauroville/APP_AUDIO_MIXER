@@ -91,7 +91,7 @@ final class Api {
         let m = Mixer.shared
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
-                "fx": s.fx.map { ["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any] },
+                "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any]).merging($0.keyJson) { a, _ in a } },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
@@ -121,7 +121,7 @@ final class Api {
                 "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards, "windows": PluginWindows.shared.json,
                 "slots": m.rackStrips.flatMap { s in s.fx.map { u -> [String: Any] in
                     let p = FXSlot.paint(s, u)
-                    return ["app": s.name, "fill": p.fill, "ink": p.ink, "window_fill": p.windowFill, "window_ink": p.windowInk] } }]
+                    return ["app": s.name, "fill": p.fill, "ink": p.ink, "window_fill": p.windowFill, "window_ink": p.windowInk, "sidechain_mark": u.keyFrom.isEmpty ? [] : p.ink] } }]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
@@ -136,7 +136,7 @@ final class Api {
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54)",
                          "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
@@ -284,11 +284,20 @@ final class Api {
             let i = (r.body["index"] as? NSNumber)?.intValue ?? -1
             if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
                 let u = s.fx[i]
+                if act == "sidechain" {                                          // v56
+                    guard u.key.able else { return fail("\(u.short) has no sidechain input", 409) }
+                    guard let n = r.body["from"] as? String, !n.isEmpty else { return fail("from: a strip's name, or none") }
+                    if n.lowercased() == "none" { m.setSidechain(s, u, from: nil); return json(["ok": true, "app": strip(s)]) }
+                    if n.lowercased() == Master.id { return fail("MASTER is not a sidechain source") }
+                    guard let f = m.find(n) else { return fail("no such strip: \(n)", 404) }
+                    guard f !== s else { return fail("a strip cannot key itself") }
+                    m.setSidechain(s, u, from: f); return json(["ok": true, "app": strip(s)])
+                }
                 if act == "remove" { m.removeEffect(s, u) } else if act == "bypass" { m.toggleBypass(s, u) } else if act == "open" { m.openEffect(s, u) }
                 else if act == "window" { PluginWindows.shared.open(s, u) } else if act == "close" { PluginWindows.shared.close(u) }
                 else if act == "toggle" { m.toggleOpen(s, u) } else if act == "up" || act == "down" { m.moveEffect(s, u, by: act == "up" ? -1 : 1) }
                 else if act == "snapshot" { m.takeSnapshot(u) } else if act == "recall", let n = r.body["name"] as? String { m.recallPreset(u, n) }
-                else { return fail("do: window, close, open, toggle, bypass, remove, up, down, snapshot, recall (with name)") }
+                else { return fail("do: window, close, open, toggle, bypass, remove, up, down, snapshot, recall (with name), sidechain (with from)") }
             }
             if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
             return json(["ok": true, "app": strip(s)])

@@ -226,6 +226,7 @@ struct FXSlot: View {
                 help: "\(u.floating ? "Close" : "Open") \(u.short) window") { PluginWindows.shared.toggle(s, u) }
             // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin.")
             HStack(spacing: 2) {
+                if !u.keyFrom.isEmpty { Image(systemName: "arrow.down.right").font(.system(size: 7, weight: .black)).foregroundStyle(ink) }      // v56: a sidechain source is set
                 Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass, from: u.keyFrom.isEmpty ? "" : u.keyName))
@@ -289,6 +290,7 @@ final class ChipMouseView: NSView {
         guard let u else { return nil }
         let m = NSMenu()
         for (t, a) in [("Remove \(u.short)", #selector(remove)), ("Open", #selector(open))] { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) }
+        if let s, let k = KeyMenuItem.menu(s, u) { m.addItem(k) }          // v56
         return m
     }
     private func popMenu() { makeMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 3), in: self) }
