@@ -203,7 +203,7 @@ enum FXStart {
         if st == noErr { st = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
         key.able = false
         guard st == noErr else { return st }
-        return AudioUnitInitialize(unit)
+        guard inputs(unit) >= 2 else { return AudioUnitInitialize(unit) }
         return startWithKey(unit, key, r)
     }
     /// v56: the second input always gets its callback. The format: stereo, else mono; a unit that takes neither, or will not start with
