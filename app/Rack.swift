@@ -345,9 +345,9 @@ struct FXSlot: View {
     @ObservedObject var u: FXUnit
     let tint: Color
     var body: some View {
-        let ink = u.bypass ? Color(white: 0.66) : Color.white
+        let p = FXSlot.paint(s, u), ink = FXSlot.colour(p.ink)
         HStack(spacing: 0) {
-            end("macwindow", ink: u.floating ? Color.black.opacity(0.8) : ink, fill: u.floating ? K.accent : .clear,
+            end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
                 help: "\(u.floating ? "Close" : "Open") \(u.short) window") { PluginWindows.shared.toggle(s, u) }
             // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin.")
             Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -355,10 +355,26 @@ struct FXSlot: View {
             end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
         }
         .frame(height: 18)
-        .background(u.bypass ? Color(white: 0.27) : tint.opacity(0.75))
+        .background(FXSlot.colour(p.fill))
         .clipShape(RoundedRectangle(cornerRadius: 3))
         .padding(.horizontal, 6)
     }
+    /// v54: the colours a slot is painted with (the view and GET /ui take them from here). The fill is solid, so what the
+    /// writing stands on is known.
+    struct Paint { let fill, ink, windowFill, windowInk: [Double] }
+    static func paint(_ s: Strip, _ u: FXUnit) -> Paint {
+        func parts(_ c: Color) -> [Double] {
+            let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
+            return [Double(n.redComponent), Double(n.greenComponent), Double(n.blueComponent)]
+        }
+        let m = Mixer.shared, tint = parts(m.tint(s === m.masterRack ? Master.id : s.id))
+        let fill = u.bypass ? [0.27, 0.27, 0.27] : SlotInk.over(tint, parts(SkinStore.shared.skin.panelBottom), 0.75)
+        let ink = u.bypass ? [0.72, 0.72, 0.72] : SlotInk.on(fill)
+        guard u.floating else { return Paint(fill: fill, ink: ink, windowFill: fill, windowInk: ink) }
+        let lit = parts(K.accent)
+        return Paint(fill: fill, ink: ink, windowFill: lit, windowInk: SlotInk.on(lit))
+    }
+    static func colour(_ c: [Double]) -> Color { Color(.sRGB, red: c[0], green: c[1], blue: c[2]) }
     private func end(_ symbol: String, ink: Color, fill: Color, help: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 9, weight: .bold)).foregroundStyle(ink).frame(width: 18, height: 18)

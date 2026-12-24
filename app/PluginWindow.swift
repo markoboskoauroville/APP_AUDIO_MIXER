@@ -63,6 +63,7 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         let s: Strip, u: FXUnit, window: NSWindow
         let guest = PluginGuest(), room = FlippedView(), scroll = NSScrollView()
         let title: NSTextField
+        var step: CGFloat = 0                              // how far down and along it was put
         init(_ s: Strip, _ u: FXUnit, _ window: NSWindow) { self.s = s; self.u = u; self.window = window; title = NSTextField(labelWithString: window.title) }
     }
     private var wins: [UUID: Win] = [:]
@@ -109,10 +110,13 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         wins[u.id] = x
         x.guest.take(c, into: x.room) { [weak self, weak x] sz in
             guard let self, let x, sz != x.u.viewSize else { return }
+            let was = self.covers(x.window)
             x.u.viewSize = sz; self.fit(x)
+            if !was, self.covers(x.window) { self.place(x.window, x.step) }      // grown over the mixer: put beside it again
         }
         fit(x)
-        place(w)
+        x.step = CGFloat(wins.count - 1) * 26
+        place(w, x.step)
         w.level = level
         if Bench.on { w.ignoresMouseEvents = true; w.orderBack(nil); return }      // the bench never comes forward
         front(w)
@@ -130,14 +134,16 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         x.room.frame = NSRect(x: 0, y: 0, width: max(width, size.width), height: size.height)
         x.guest.view?.setFrameOrigin(NSPoint(x: max(0, ((width - size.width) / 2).rounded(.down)), y: 0))
     }
-    /// beside the mixer, its top in line with the mixer's; every further one a step down and to the right
-    private func place(_ w: NSWindow) {
+    /// beside the mixer, its top in line with the mixer's; every further one a step down and to the side. v54: right of the mixer
+    /// where there is room, else LEFT of it, never over it. No room on either side: as far right as the screen goes (open).
+    private func place(_ w: NSWindow, _ step: CGFloat) {
         guard let screen = (Shell.shared.window?.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let main = Shell.shared.window?.frame ?? screen, step = CGFloat(wins.count - 1) * 26
-        let x = max(screen.minX, min(main.maxX + 10 + step, screen.maxX - w.frame.width))
+        let main = Shell.shared.window?.frame ?? screen, width = w.frame.width
+        let x = Beside.x(mixer: (main.minX, main.maxX), screen: (screen.minX, screen.maxX), width: width, step: step)
         let top = max(screen.minY + w.frame.height, min(main.maxY - step, screen.maxY))
         w.setFrameTopLeftPoint(NSPoint(x: x, y: top))
     }
+    private func covers(_ w: NSWindow) -> Bool { Shell.shared.window.map { $0.frame.intersects(w.frame) } ?? false }
     private func front(_ w: NSWindow) {
         guard !Bench.on else { return }
         if w.isMiniaturized { w.deminiaturize(nil) }

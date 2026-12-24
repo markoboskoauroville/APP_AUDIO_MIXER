@@ -44,6 +44,27 @@ enum ChipClick {
     struct Act: Equatable { var flip: Bool; var open: Bool }
     static func act(_ count: Int) -> Act { count == 1 ? Act(flip: true, open: false) : (count == 2 ? Act(flip: true, open: true) : Act(flip: false, open: false)) }
 }
+/// where a plugin window goes, left edge: right of the mixer, else left of it, else (no room) clamped to the screen
+enum Beside {
+    static let gap: CGFloat = 10
+    static func x(mixer: (min: CGFloat, max: CGFloat), screen: (min: CGFloat, max: CGFloat), width: CGFloat, step: CGFloat) -> CGFloat {
+        for k in [step, 0] where mixer.max + gap + k + width <= screen.max { return max(screen.min, mixer.max + gap + k) }
+        for k in [step, 0] where mixer.min - gap - k - width >= screen.min { return mixer.min - gap - k - width }
+        return max(screen.min, min(mixer.max + gap + step, screen.max - width))
+    }
+}
+/// v54: writing on a slot. Colours are sRGB 0...1; white where it reads 4.5 : 1 or more, else black (which then reads over 4.6)
+enum SlotInk {
+    static func over(_ top: [Double], _ under: [Double], _ a: Double) -> [Double] { zip(top, under).map { $0 * a + $1 * (1 - a) } }
+    static func luminance(_ c: [Double]) -> Double {
+        let l = c.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+    }
+    static func ratio(_ a: [Double], _ b: [Double]) -> Double {
+        let x = luminance(a), y = luminance(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    static func on(_ fill: [Double]) -> [Double] { ratio([1, 1, 1], fill) >= 4.5 ? [1, 1, 1] : [0, 0, 0] }
+}
 enum Put {
     /// a removed plugin goes back to its old place, or to the end when the chain has become shorter
     static func back<T>(_ x: T, at i: Int, in a: [T]) -> [T] { var b = a; b.insert(x, at: max(0, min(a.count, i))); return b }

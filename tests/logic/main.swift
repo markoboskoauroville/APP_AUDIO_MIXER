@@ -432,4 +432,10 @@ eq(MasterRoute.take(fill: 200, need: 512, playing: true, most: 3072).playing, fa
 eq(MasterRoute.take(fill: 200, need: 512, playing: true, most: 3072).take, 200, "bus: what is there is played")
 eq(MasterRoute.take(fill: 10000, need: 512, playing: true, most: 3072).drop, 10000 - 512 - 3072, "bus: the delay stays bounded")
 
+// v54
+eq(Beside.x(mixer: (0, 760), screen: (0, 2560), width: 480, step: 0), 770, "beside: right of the mixer")
+eq(Beside.x(mixer: (1800, 2560), screen: (0, 2560), width: 480, step: 26), 1284, "beside: at the right edge, left of it")
+eq(Beside.x(mixer: (40, 2520), screen: (0, 2560), width: 500, step: 0), 2060, "beside: no room, clamped")
+yes(stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { r in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { g in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { b in SlotInk.ratio(SlotInk.on([r, g, b]), [r, g, b]) >= 4.5 } } }, "slot ink: 4.5 : 1 on every colour")
+
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)
