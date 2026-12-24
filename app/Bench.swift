@@ -38,15 +38,25 @@ enum Bench {
         t.setEventHandler { turn() }
         t.resume(); timer = t
     }
+    /// v56: strips that carry silence instead of the sine (POST /bench/quiet), and strips whose app "quit": no block at all
+    private static var still: Set<String> = [], gone: Set<String> = []
+    private static let flat: UnsafeMutablePointer<Float> = { let p = UnsafeMutablePointer<Float>.allocate(capacity: 512); p.initialize(repeating: 0, count: 512); return p }()
     private static func turn() {
         let now = CACurrentMediaTime(); if before > 0 { longest = max(longest, now - before) }; before = now
         blocks += 1
         for s in Mixer.shared.strips {
-            guard let c = s.dsp.chain else { if hasRack.contains(s.id) { dry += 1 }; continue }
+            if gone.contains(s.id) { continue }
+            let level = still.contains(s.id) ? 0 : 0.1
+            guard let c = s.dsp.chain else {
+                if hasRack.contains(s.id) { dry += 1 }
+                if let k = s.dsp.key { for i in 0..<512 { flat[i] = Float(level * sin(phase + Double(i) * 2 * .pi * 440 / 48000)) }; k.write(flat, flat, frames: 512) }
+                continue
+            }
             hasRack.insert(s.id)
             let was = c.bad
-            for i in 0..<512 { let v = Float(0.1 * sin(phase + Double(i) * 2 * .pi * 440 / 48000)); c.a0[i] = v; c.a1[i] = v }
+            for i in 0..<512 { let v = Float(level * sin(phase + Double(i) * 2 * .pi * 440 / 48000)); c.a0[i] = v; c.a1[i] = v }
             c.run(512); bad += c.bad - was
+            if let k = s.dsp.key { k.write(c.res0, c.res1, frames: 512) }
             var p = last[s.id] ?? c.res0[0], top: Float = 0
             for i in 0..<512 { jump = max(jump, abs(c.res0[i] - p)); p = c.res0[i]; top = max(top, abs(p)) }
             last[s.id] = p; loud = max(loud, top); quiet = min(quiet, top)
@@ -78,7 +88,14 @@ enum Bench {
         case "/bench/menu":                                        // the right-click menu of the chip at x, y: its titles; pick = choose one
             guard let v = cv.hitTest(cv.superview?.convert(p, from: nil) ?? p) as? ChipMouseView, let mn = v.makeMenu() else { return ["ok": false] }
             if let k = (b["pick"] as? NSNumber)?.intValue, mn.items.indices.contains(k) { mn.performActionForItem(at: k) }
-            return ["ok": true, "items": mn.items.map(\.title)]
+            let sub = mn.items.first { $0.title == "SIDECHAIN" }?.submenu
+            if let t = b["sidechain"] as? String, let sub, let k = sub.items.firstIndex(where: { $0.title == t }) { sub.performActionForItem(at: k) }
+            return ["ok": true, "items": mn.items.map(\.title), "sidechain": sub?.items.filter { !$0.isSeparatorItem }.map { ($0.state == .on ? "* " : "") + $0.title } ?? []]
+        case "/bench/feed":                                        // v56: {app, sound: on | silent | gone}
+            guard let s = Mixer.shared.find(b["app"] as? String ?? "") else { return ["ok": false, "error": "no such strip"] }
+            let how = b["sound"] as? String ?? "on"
+            q.sync { still.remove(s.id); gone.remove(s.id); if how == "silent" { still.insert(s.id) } else if how == "gone" { gone.insert(s.id) } }
+            return ["ok": true]
         case "/bench/drag":
             let z = at(num("to_x"), num("to_y"))
             event(.leftMouseDown, p, w, 1)

@@ -17,6 +17,9 @@ final class FXUnit: ObservableObject, Identifiable {
     var au: AUAudioUnit { av.auAudioUnit }        // the window and the settings
     var unit: AudioUnit { av.audioUnit }          // the render side (plain AudioUnitRender: the bridge's pull block gave -10876, 12.12.2026)
     let input = FXInput()
+    let key = FXKey()                             // v56: its sidechain input, when it has one
+    @Published var keyFrom = ""                   // v56: the id of the strip it listens to ("" = none); remembered with the rack
+    var keyName = ""                              // and that strip's name, for when its app is not running
     var inited = false
     var vc: NSViewController?
     @Published var viewSize = CGSize(width: 480, height: 300)
@@ -38,128 +41,6 @@ final class FXUnit: ObservableObject, Identifiable {
     }
 }
 
-/// where an effect takes its input from: the chain points these at the buffers before each render.
-/// v50: and how much of it is heard. The bypass is AAM's own, the same for every plugin: the plugin keeps running, and within 20 ms
-/// its sound is faded into the sound that went in, delayed by the plugin's own latency, so nothing clicks or jumps in time.
-final class FXInput {
-    static let ring = 65536
-    var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>?
-    var want: Float = 1, wet: Float = 1            // 1 = the plugin, 0 = bypassed; wet follows want
-    var late = 0                                   // the plugin's latency in samples
-    private let r0: UnsafeMutablePointer<Float>, r1: UnsafeMutablePointer<Float>
-    private var at = 0
-    init() {
-        r0 = .allocate(capacity: FXInput.ring); r0.initialize(repeating: 0, count: FXInput.ring)
-        r1 = .allocate(capacity: FXInput.ring); r1.initialize(repeating: 0, count: FXInput.ring)
-    }
-    deinit { r0.deallocate(); r1.deallocate() }
-    /// audio thread: what goes into the plugin is kept, before the plugin runs
-    @inline(__always) func keep(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>, _ n: Int) {
-        let m = FXInput.ring - 1
-        for i in 0..<n { r0[(at + i) & m] = a[i]; r1[(at + i) & m] = b[i] }
-        at = (at + n) & m
-    }
-    /// audio thread: the plugin's output, faded with what was kept
-    @inline(__always) func mix(_ a: UnsafeMutablePointer<Float>, _ b: UnsafeMutablePointer<Float>, _ n: Int, _ rate: Double) {
-        let w0 = wet, w1 = Fade.next(w0, to: want, frames: n, rate: rate)
-        wet = w1
-        if w0 == 1 && w1 == 1 { return }
-        let m = FXInput.ring - 1, from = at - n - late + 2 * FXInput.ring
-        for i in 0..<n {
-            let w = w0 + (w1 - w0) * Float(i) / Float(n), j = (from + i) & m
-            a[i] = a[i] * w + r0[j] * (1 - w); b[i] = b[i] * w + r1[j] * (1 - w)
-        }
-    }
-}
-let fxInputProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
-    guard let io = ioData else { return noErr }
-    let inp = Unmanaged<FXInput>.fromOpaque(refCon).takeUnretainedValue()
-    let l = UnsafeMutableAudioBufferListPointer(io)
-    let bytes = Int(frames) * 4
-    for c in 0..<min(2, l.count) {
-        guard let s = c == 0 ? inp.in0 : inp.in1 else { continue }
-        if let p = l[c].mData { memcpy(p, s, bytes) } else { l[c].mData = UnsafeMutableRawPointer(s) }
-        l[c].mDataByteSize = UInt32(bytes)
-    }
-    return noErr
-}
-
-/// what the audio thread runs: the render blocks in order and two pairs of buffers it plays ping-pong with. No allocation.
-/// v52: `rate` is the rate the plugins run at. When it is not the channel's own (`stripRate`: Bluetooth at 16 kHz, a plugin that
-/// takes 44.1 kHz and up), the sound is converted to it before the first plugin and back after the last (RackResampler, twice).
-final class FXChain {
-    static let cap = 8192
-    let units: [AudioUnit]
-    let inputs: [FXInput]
-    let a0: UnsafeMutablePointer<Float>, a1: UnsafeMutablePointer<Float>, b0: UnsafeMutablePointer<Float>, b1: UnsafeMutablePointer<Float>
-    var res0: UnsafeMutablePointer<Float>, res1: UnsafeMutablePointer<Float>
-    let out: UnsafeMutableAudioBufferListPointer
-    var sampleTime: Float64 = 0
-    var ok = 0, bad = 0, lastErr: Int32 = 0, peakOut: Float = 0      // for GET /apps: does the rack really pass sound
-    let rate: Double                                                   // the plugins' rate
-    let stripRate: Double                                              // the channel's rate (the same as `rate` when nothing converts)
-    let up: RackResampler?, down: RackResampler?
-    private let c0: UnsafeMutablePointer<Float>, c1: UnsafeMutablePointer<Float>, o0: UnsafeMutablePointer<Float>, o1: UnsafeMutablePointer<Float>
-    private let il: UnsafeMutablePointer<Float>
-    private var done = 0
-    var converts: Bool { up != nil }
-    var shortBlocks: Int { (up?.short ?? 0) + (down?.short ?? 0) }
-    init(_ units: [AudioUnit], _ inputs: [FXInput], _ rate: Double, stripRate: Double? = nil) {
-        self.units = units; self.inputs = inputs; self.rate = rate
-        let sr = stripRate ?? rate
-        self.stripRate = sr
-        func buf() -> UnsafeMutablePointer<Float> { let p = UnsafeMutablePointer<Float>.allocate(capacity: FXChain.cap); p.initialize(repeating: 0, count: FXChain.cap); return p }
-        a0 = buf(); a1 = buf(); b0 = buf(); b1 = buf(); c0 = buf(); c1 = buf(); o0 = buf(); o1 = buf()
-        il = .allocate(capacity: FXChain.cap * 2); il.initialize(repeating: 0, count: FXChain.cap * 2)
-        res0 = a0; res1 = a1
-        out = AudioBufferList.allocate(maximumBuffers: 2)
-        if abs(sr - rate) >= 0.5, let u = RackResampler(inRate: sr, outRate: rate), let d = RackResampler(inRate: rate, outRate: sr) { up = u; down = d } else { up = nil; down = nil }
-    }
-    /// the sound is in a0/a1 (channel rate); after this it is in res0/res1 (channel rate)
-    func run(_ frames: Int) {
-        guard let up = up, let down = down else { runUnits(frames, a0, a1); peak(frames); return }
-        let m = RackRate.frames(done: done, n: frames, from: stripRate, to: rate)
-        done &+= frames
-        guard frames <= FXChain.cap, m > 0, m <= FXChain.cap else { res0 = a0; res1 = a1; peak(frames); return }     // a block too long: dry
-        for i in 0..<frames { il[i * 2] = a0[i]; il[i * 2 + 1] = a1[i] }
-        up.push(il, frames: frames); up.pull(il, frames: m)
-        for i in 0..<m { c0[i] = il[i * 2]; c1[i] = il[i * 2 + 1] }
-        runUnits(m, c0, c1)
-        for i in 0..<m { il[i * 2] = res0[i]; il[i * 2 + 1] = res1[i] }
-        down.push(il, frames: m); down.pull(il, frames: frames)
-        for i in 0..<frames { o0[i] = il[i * 2]; o1[i] = il[i * 2 + 1] }
-        res0 = o0; res1 = o1
-        peak(frames)
-    }
-    /// the plugins in order on `frames` frames that start in x0/x1; the result in res0/res1
-    private func runUnits(_ frames: Int, _ x0: UnsafeMutablePointer<Float>, _ x1: UnsafeMutablePointer<Float>) {
-        var s0 = x0, s1 = x1, d0 = b0, d1 = b1
-        let bytes = frames * 4
-        for k in 0..<units.count {
-            inputs[k].in0 = s0; inputs[k].in1 = s1; inputs[k].keep(s0, s1, frames)
-            out[0].mNumberChannels = 1; out[0].mDataByteSize = UInt32(bytes); out[0].mData = UnsafeMutableRawPointer(d0)
-            out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1)
-            var flags = AudioUnitRenderActionFlags()
-            var ts = AudioTimeStamp(); ts.mSampleTime = sampleTime; ts.mFlags = .sampleTimeValid
-            let st = AudioUnitRender(units[k], &flags, &ts, 0, UInt32(frames), out.unsafeMutablePointer)
-            if st == noErr {
-                if let p = out[0].mData, p != UnsafeMutableRawPointer(d0) { memcpy(d0, p, bytes) }
-                if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
-                inputs[k].mix(d0, d1, frames, rate)
-                let t0 = s0, t1 = s1; s0 = d0; s1 = d1; d0 = t0; d1 = t1
-                ok &+= 1
-            } else { bad &+= 1; lastErr = st }
-        }
-        sampleTime += Float64(frames)
-        res0 = s0; res1 = s1
-    }
-    private func peak(_ frames: Int) {
-        var pk: Float = 0
-        for i in stride(from: 0, to: frames, by: 8) { let x = res0[i]; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
-        peakOut = pk
-    }
-}
-
 extension Mixer {
     static var graveyard: [FXChain] = []          // chains the audio thread may still hold: never freed while the app runs
     static let fxList: [AVAudioUnitComponent] = {
@@ -176,13 +57,14 @@ extension Mixer {
         return fxList.first { $0.name.lowercased() == l } ?? fxList.first { ($0.manufacturerName + " " + $0.name).lowercased().contains(l) }
     }
 
-    func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, open: Bool = false, preset: String = "", trusted: Bool = false, save: Bool = true, window: Bool = false, then: (() -> Void)? = nil) {
+    func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, open: Bool = false, preset: String = "", trusted: Bool = false, key: (String, String)? = nil, save: Bool = true, window: Bool = false, then: (() -> Void)? = nil) {
         let desc = c.audioComponentDescription, name = c.name
         AVAudioUnit.instantiate(with: desc, options: []) { av, _ in
             DispatchQueue.main.async {
                 guard let av = av else { s.fxError = "effect would not load: " + name; then?(); return }
                 let u = FXUnit(desc: desc, name: name, av: av)
                 if let st = state { u.au.fullState = st }
+                if let k = key { u.keyFrom = k.0; u.keyName = k.1 }
                 u.bypass = bypass; Self.setBypass(u); u.input.wet = u.input.want; u.open = open || save        // v50: a new plugin opens by itself
                 s.fx.append(u); self.prepare(s)
                 self.loadPresetNames(u)
@@ -251,27 +133,19 @@ extension Mixer {
         } else {
             for u in s.fx { let st = runAt(u, rate); if st != noErr { refused.append((u.name, st)) } }      // the others still play
         }
-        var units: [AudioUnit] = [], inputs: [FXInput] = []
-        for u in s.fx where u.inited && u.rate == rate { units.append(u.unit); inputs.append(u.input) }
+        var units: [AudioUnit] = [], inputs: [FXInput] = [], keys: [FXKey?] = []
+        for u in s.fx where u.inited && u.rate == rate { units.append(u.unit); inputs.append(u.input); keys.append(FXStart.inputs(u.unit) >= 2 ? u.key : nil) }
         says(refused.map { Self.refusal($0.0, $0.1, rate: rate) }.joined(separator: "; "))
         s.rackRate = rate
-        let c = units.isEmpty ? nil : FXChain(units, inputs, rate, stripRate: s.rate)
+        let c = units.isEmpty ? nil : FXChain(units, inputs, rate, stripRate: s.rate, keys: keys)
         if let o = s.dsp.chain, abs(o.rate - rate) < 0.5 { c?.sampleTime = o.sampleTime }      // the plugins' clock goes on
         swap(c)
+        syncKeys()                                                                        // v56: Sidechain.swift
         if s === masterRack { DispatchQueue.main.async { MasterBus.shared.sync() } }      // the bus on or off with MASTER's rack
     }
-    /// one plugin set up and started at a rate: its format on both sides, its input from FXInput
+    /// one plugin set up and started at a rate (FXStart, Chain.swift)
     static func start(_ u: FXUnit, _ r: Double) -> OSStatus {
-        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: r, channels: 2) else { return -1 }
-        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        var asbd = fmt.streamDescription.pointee
-        var st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
-        if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, size) }
-        var maxF = UInt32(FXChain.cap)
-        AudioUnitSetProperty(u.unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
-        var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(u.input).toOpaque())
-        if st == noErr { st = AudioUnitSetProperty(u.unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
-        if st == noErr { st = AudioUnitInitialize(u.unit) }
+        let st = FXStart.start(u.unit, u.input, u.key, r)
         if st == noErr { u.inited = true; u.rate = r; setBypass(u) }
         return st
     }
@@ -293,6 +167,7 @@ extension Mixer {
         let rows: [[String: Any]] = s.fx.map { u in
             var r: [String: Any] = ["type": Int(u.desc.componentType), "sub": Int(u.desc.componentSubType), "manu": Int(u.desc.componentManufacturer), "bypass": u.bypass, "open": u.open]
             if !u.preset.isEmpty { r["preset"] = u.preset; r["trusted"] = u.base != nil }
+            if !u.keyFrom.isEmpty { r["key"] = u.keyFrom; r["keyName"] = u.keyName }
             if let st = u.au.fullState, let d = try? PropertyListSerialization.data(fromPropertyList: st, format: .binary, options: 0) { r["state"] = d }
             return r
         }
@@ -308,7 +183,7 @@ extension Mixer {
             var state: [String: Any]?
             if let d = r["state"] as? Data { state = (try? PropertyListSerialization.propertyList(from: d, options: [], format: nil)) as? [String: Any] }
             addEffect(s, c, state: state, bypass: r["bypass"] as? Bool ?? false, open: r["open"] as? Bool ?? (i == 0),
-                      preset: r["preset"] as? String ?? "", trusted: r["trusted"] as? Bool ?? false, save: false) { next(i + 1) }
+                      preset: r["preset"] as? String ?? "", trusted: r["trusted"] as? Bool ?? false, key: (r["key"] as? String).map { ($0, r["keyName"] as? String ?? $0) }, save: false) { next(i + 1) }
         }
         s.restoring = true; next(0)
     }
@@ -350,8 +225,11 @@ struct FXSlot: View {
             end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
                 help: "\(u.floating ? "Close" : "Open") \(u.short) window") { PluginWindows.shared.toggle(s, u) }
             // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin.")
-            Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass))
+            HStack(spacing: 2) {
+                if !u.keyFrom.isEmpty { Image(systemName: "arrow.down.right").font(.system(size: 7, weight: .black)).foregroundStyle(ink) }      // v56: a sidechain source is set
+                Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass, from: u.keyFrom.isEmpty ? "" : u.keyName))
             end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
         }
         .frame(height: 18)
@@ -386,11 +264,12 @@ struct Removed { let unit: FXUnit; let index: Int }
 
 /// the chip's mouse: click = bypass, double click = open, right click = remove
 struct ChipMouse: NSViewRepresentable {
-    let s: Strip, u: FXUnit, name: String, off: Bool
+    let s: Strip, u: FXUnit, name: String, off: Bool, from: String
     func makeNSView(context: Context) -> ChipMouseView { ChipMouseView() }
     func updateNSView(_ v: ChipMouseView, context: Context) {
         v.s = s; v.u = u
         let t = "\(name)\(off ? " (bypassed)" : "")\nClick: bypass. Double click: open. Right click: remove."
+            + (from.isEmpty ? "" : "\nSidechain: \(from)")
         if v.toolTip != t { v.toolTip = t }
         v.setAccessibilityElement(true); v.setAccessibilityRole(.button); v.setAccessibilityLabel(name); v.setAccessibilityValue(off ? "bypassed" : "on")
     }
@@ -411,6 +290,7 @@ final class ChipMouseView: NSView {
         guard let u else { return nil }
         let m = NSMenu()
         for (t, a) in [("Remove \(u.short)", #selector(remove)), ("Open", #selector(open))] { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) }
+        if let s, let k = KeyMenuItem.menu(s, u) { m.addItem(k) }          // v56
         return m
     }
     private func popMenu() { makeMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 3), in: self) }

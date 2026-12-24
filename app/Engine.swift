@@ -28,6 +28,7 @@ final class DSP {
     var step: Float = 1.0 / 2400   // per frame: full travel in 50 ms at 48 kHz
     var chain: FXChain?            // the app's effect rack (Rack.swift); nil = straight through
     var feed: BusFeed?             // v52: set while MASTER has plugins: the sound goes to the master bus (MasterBus.swift), not out
+    var key: KeyRing?              // v56: set while a plugin on another strip listens to this one (Sidechain.swift)
     // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
     var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
     var rawPeak: Float = 0
@@ -356,6 +357,7 @@ final class Mixer: ObservableObject {
         for s in strips { updateRateInfo(s, out) }
         findPanel()
         MasterBus.shared.sync()
+        syncKeys()
         apply()
     }
 
@@ -408,7 +410,9 @@ final class Mixer: ObservableObject {
         let bridge = br
         var p: AudioDeviceIOProcID?
         st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in
-            if let c = d.chain { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
+            let c = d.chain
+            if let c = c { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
+            if let k = d.key { KeyTap.write(k, c, inData, outData, skip: d.inSkip) }
             if let f = d.feed { f.write(outData) }
             if let b = bridge { b.push(outData) }
         }

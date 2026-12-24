@@ -1,0 +1,187 @@
+// Chain.swift (v56): what the audio thread runs for one rack. FXInput, its callback and FXChain are v55's, moved here from Rack.swift so
+// tests/logic can run them with real Audio Units; new are the sidechain (FXKey, its callback) and FXStart (it was Mixer.start).
+import Foundation
+import AVFoundation
+import AudioToolbox
+
+/// where an effect takes its input from: the chain points these at the buffers before each render.
+/// v50: and how much of it is heard. The bypass is AAM's own, the same for every plugin: the plugin keeps running, and within 20 ms
+/// its sound is faded into the sound that went in, delayed by the plugin's own latency, so nothing clicks or jumps in time.
+final class FXInput {
+    static let ring = 65536
+    var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>?
+    var want: Float = 1, wet: Float = 1            // 1 = the plugin, 0 = bypassed; wet follows want
+    var late = 0                                   // the plugin's latency in samples
+    private let r0: UnsafeMutablePointer<Float>, r1: UnsafeMutablePointer<Float>
+    private var at = 0
+    init() {
+        r0 = .allocate(capacity: FXInput.ring); r0.initialize(repeating: 0, count: FXInput.ring)
+        r1 = .allocate(capacity: FXInput.ring); r1.initialize(repeating: 0, count: FXInput.ring)
+    }
+    deinit { r0.deallocate(); r1.deallocate() }
+    /// audio thread: what goes into the plugin is kept, before the plugin runs
+    @inline(__always) func keep(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>, _ n: Int) {
+        let m = FXInput.ring - 1
+        for i in 0..<n { r0[(at + i) & m] = a[i]; r1[(at + i) & m] = b[i] }
+        at = (at + n) & m
+    }
+    /// audio thread: the plugin's output, faded with what was kept
+    @inline(__always) func mix(_ a: UnsafeMutablePointer<Float>, _ b: UnsafeMutablePointer<Float>, _ n: Int, _ rate: Double) {
+        let w0 = wet, w1 = Fade.next(w0, to: want, frames: n, rate: rate)
+        wet = w1
+        if w0 == 1 && w1 == 1 { return }
+        let m = FXInput.ring - 1, from = at - n - late + 2 * FXInput.ring
+        for i in 0..<n {
+            let w = w0 + (w1 - w0) * Float(i) / Float(n), j = (from + i) & m
+            a[i] = a[i] * w + r0[j] * (1 - w); b[i] = b[i] * w + r1[j] * (1 - w)
+        }
+    }
+}
+/// v56: a unit's second input, the sidechain. It always answers: the key when a source is set, else silence. A unit that has the input
+/// but got no callback on it can take its host down (Mantra Resonance v12 did, exit 139).
+final class FXKey {
+    var able = false                               // the unit has the input and takes our sound on it (main thread, FXStart)
+    var reader: KeyReader?                         // nil = silence; set on the main thread, old ones are kept (Mixer.syncKeys)
+    let k0: UnsafeMutablePointer<Float>, k1: UnsafeMutablePointer<Float>, zero: UnsafeMutablePointer<Float>
+    var have = 0                                   // frames of the key in k0/k1 for the block being rendered
+    var got: Float = 0, asked = false              // what was handed over in this block
+    var peak: Float = 0, pulls = 0                 // for GET /apps: the last block, and in how many blocks the unit asked
+    init() {
+        func buf(_ n: Int) -> UnsafeMutablePointer<Float> { let p = UnsafeMutablePointer<Float>.allocate(capacity: n); p.initialize(repeating: 0, count: n); return p }
+        k0 = buf(FXChain.cap); k1 = buf(FXChain.cap); zero = buf(FXChain.cap * 2)
+    }
+    deinit { k0.deallocate(); k1.deallocate(); zero.deallocate() }
+    /// audio thread, around the unit's render: the ring goes on by one block, whether the unit asks for its key or not
+    @inline(__always) func begin(_ frames: Int) {
+        got = 0; asked = false
+        if let r = reader { r.read(k0, k1, frames: frames); have = frames } else { have = 0 }
+    }
+    @inline(__always) func end() { peak = got; if asked { pulls &+= 1 } }
+}
+let fxInputProc: AURenderCallback = { refCon, _, _, _, frames, ioData in
+    guard let io = ioData else { return noErr }
+    let inp = Unmanaged<FXInput>.fromOpaque(refCon).takeUnretainedValue()
+    let l = UnsafeMutableAudioBufferListPointer(io)
+    let bytes = Int(frames) * 4
+    for c in 0..<min(2, l.count) {
+        guard let s = c == 0 ? inp.in0 : inp.in1 else { continue }
+        if let p = l[c].mData { memcpy(p, s, bytes) } else { l[c].mData = UnsafeMutableRawPointer(s) }
+        l[c].mDataByteSize = UInt32(bytes)
+    }
+    return noErr
+}
+
+/// what the audio thread runs: the render blocks in order and two pairs of buffers it plays ping-pong with. No allocation.
+/// v52: `rate` is the rate the plugins run at. When it is not the channel's own (`stripRate`: Bluetooth at 16 kHz, a plugin that
+/// takes 44.1 kHz and up), the sound is converted to it before the first plugin and back after the last (RackResampler, twice).
+final class FXChain {
+    static let cap = 8192
+    let units: [AudioUnit]
+    let inputs: [FXInput]
+    let keys: [FXKey?]                                                 // v56: beside each unit its second input; nil = it has none
+    let a0: UnsafeMutablePointer<Float>, a1: UnsafeMutablePointer<Float>, b0: UnsafeMutablePointer<Float>, b1: UnsafeMutablePointer<Float>
+    var res0: UnsafeMutablePointer<Float>, res1: UnsafeMutablePointer<Float>
+    let out: UnsafeMutableAudioBufferListPointer
+    var sampleTime: Float64 = 0
+    var ok = 0, bad = 0, lastErr: Int32 = 0, peakOut: Float = 0      // for GET /apps: does the rack really pass sound
+    let rate: Double                                                   // the plugins' rate
+    let stripRate: Double                                              // the channel's rate (the same as `rate` when nothing converts)
+    let up: RackResampler?, down: RackResampler?
+    private let c0: UnsafeMutablePointer<Float>, c1: UnsafeMutablePointer<Float>, o0: UnsafeMutablePointer<Float>, o1: UnsafeMutablePointer<Float>
+    private let il: UnsafeMutablePointer<Float>
+    private var done = 0
+    var converts: Bool { up != nil }
+    var shortBlocks: Int { (up?.short ?? 0) + (down?.short ?? 0) }
+    init(_ units: [AudioUnit], _ inputs: [FXInput], _ rate: Double, stripRate: Double? = nil, keys: [FXKey?]? = nil) {
+        self.units = units; self.inputs = inputs; self.rate = rate
+        self.keys = keys ?? Array(repeating: nil, count: units.count)
+        let sr = stripRate ?? rate
+        self.stripRate = sr
+        func buf() -> UnsafeMutablePointer<Float> { let p = UnsafeMutablePointer<Float>.allocate(capacity: FXChain.cap); p.initialize(repeating: 0, count: FXChain.cap); return p }
+        a0 = buf(); a1 = buf(); b0 = buf(); b1 = buf(); c0 = buf(); c1 = buf(); o0 = buf(); o1 = buf()
+        il = .allocate(capacity: FXChain.cap * 2); il.initialize(repeating: 0, count: FXChain.cap * 2)
+        res0 = a0; res1 = a1
+        out = AudioBufferList.allocate(maximumBuffers: 2)
+        if abs(sr - rate) >= 0.5, let u = RackResampler(inRate: sr, outRate: rate), let d = RackResampler(inRate: rate, outRate: sr) { up = u; down = d } else { up = nil; down = nil }
+    }
+    /// the sound is in a0/a1 (channel rate); after this it is in res0/res1 (channel rate)
+    func run(_ frames: Int) {
+        guard let up = up, let down = down else { runUnits(frames, a0, a1); peak(frames); return }
+        let m = RackRate.frames(done: done, n: frames, from: stripRate, to: rate)
+        done &+= frames
+        guard frames <= FXChain.cap, m > 0, m <= FXChain.cap else { res0 = a0; res1 = a1; peak(frames); return }     // a block too long: dry
+        for i in 0..<frames { il[i * 2] = a0[i]; il[i * 2 + 1] = a1[i] }
+        up.push(il, frames: frames); up.pull(il, frames: m)
+        for i in 0..<m { c0[i] = il[i * 2]; c1[i] = il[i * 2 + 1] }
+        runUnits(m, c0, c1)
+        for i in 0..<m { il[i * 2] = res0[i]; il[i * 2 + 1] = res1[i] }
+        down.push(il, frames: m); down.pull(il, frames: frames)
+        for i in 0..<frames { o0[i] = il[i * 2]; o1[i] = il[i * 2 + 1] }
+        res0 = o0; res1 = o1
+        peak(frames)
+    }
+    /// the plugins in order on `frames` frames that start in x0/x1; the result in res0/res1
+    private func runUnits(_ frames: Int, _ x0: UnsafeMutablePointer<Float>, _ x1: UnsafeMutablePointer<Float>) {
+        var s0 = x0, s1 = x1, d0 = b0, d1 = b1
+        let bytes = frames * 4
+        for k in 0..<units.count {
+            inputs[k].in0 = s0; inputs[k].in1 = s1; inputs[k].keep(s0, s1, frames)
+            out[0].mNumberChannels = 1; out[0].mDataByteSize = UInt32(bytes); out[0].mData = UnsafeMutableRawPointer(d0)
+            out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1)
+            var flags = AudioUnitRenderActionFlags()
+            var ts = AudioTimeStamp(); ts.mSampleTime = sampleTime; ts.mFlags = .sampleTimeValid
+            let key = keys[k]
+            key?.begin(frames)
+            let st = AudioUnitRender(units[k], &flags, &ts, 0, UInt32(frames), out.unsafeMutablePointer)
+            key?.end()
+            if st == noErr {
+                if let p = out[0].mData, p != UnsafeMutableRawPointer(d0) { memcpy(d0, p, bytes) }
+                if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
+                inputs[k].mix(d0, d1, frames, rate)
+                let t0 = s0, t1 = s1; s0 = d0; s1 = d1; d0 = t0; d1 = t1
+                ok &+= 1
+            } else { bad &+= 1; lastErr = st }
+        }
+        sampleTime += Float64(frames)
+        res0 = s0; res1 = s1
+    }
+    private func peak(_ frames: Int) {
+        var pk: Float = 0
+        for i in stride(from: 0, to: frames, by: 8) { let x = res0[i]; let ax = x < 0 ? -x : x; if ax > pk { pk = ax } }
+        peakOut = pk
+    }
+}
+
+/// one plugin set up and started at a rate. In here with the chain, so tests/logic runs the same code with real units.
+enum FXStart {
+    static func format(_ rate: Double, _ channels: UInt32) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+                                    mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+    }
+    /// how many input busses the unit has
+    static func inputs(_ unit: AudioUnit) -> Int {
+        var n = UInt32(0), z = UInt32(4)
+        return AudioUnitGetProperty(unit, kAudioUnitProperty_ElementCount, kAudioUnitScope_Input, 0, &n, &z) == noErr ? Int(n) : 1
+    }
+    /// its format on both sides, its input from FXInput, its second input (if it has one) from FXKey
+    static func start(_ unit: AudioUnit, _ input: FXInput, _ key: FXKey, _ r: Double) -> OSStatus {
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: r, channels: 2) else { return -1 }
+        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        var asbd = fmt.streamDescription.pointee
+        var st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
+        if st == noErr { st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, size) }
+        var maxF = UInt32(FXChain.cap)
+        AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
+        var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(input).toOpaque())
+        if st == noErr { st = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size)) }
+        if st == noErr { st = AudioUnitInitialize(unit) }
+        return st
+    }
+}
+
+/// v56: what a strip gives as a key: its sound after its own plugins and before its fader, mute and duck
+enum KeyTap {
+    /// audio thread, after the strip's own render (which only reads these buffers): the rack's result, else the tap's own channels
+    static func write(_ ring: KeyRing, _ chain: FXChain?, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>, skip: Int) {
+    }
+}

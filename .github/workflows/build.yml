@@ -20,10 +20,15 @@ jobs:
           H=$(xcrun --show-sdk-path)/System/Library/Frameworks
           grep -h -B14 'AudioDeviceCreateIOProcIDWithBlock' $H/CoreAudio.framework/Headers/AudioHardware.h | sed 's/^/SDK1 /' | head -40
           grep -h -B22 'enabled' $H/AudioToolbox.framework/Headers/AUAudioUnit.h | grep -A25 -i 'isEnabled\|whether the bus' | sed 's/^/SDK2 /' | head -40
+      - name: Test unit with two input busses
+        run: tests/probe/install.sh
       - name: Logic tests
-        run: swiftc -swift-version 5 -o /tmp/logic app/Logic.swift app/Resample.swift app/KeyFeed.swift tests/logic/Sidechain.swift tests/logic/main.swift && /tmp/logic
+        run: swiftc -swift-version 5 -o /tmp/logic app/Logic.swift app/Resample.swift app/KeyFeed.swift app/Chain.swift tests/logic/Sidechain.swift tests/logic/main.swift && /tmp/logic
       - name: Build
         run: SIGN=- NO_INSTALL=1 ./build.sh
+      - name: Sidechain through the running app
+        run: python3 tests/bench/sidechain.py "build/$APP.app"
+        timeout-minutes: 5
       - name: Pack
         run: cd build && ditto -c -k --keepParent "$APP.app" app.zip
       - uses: actions/upload-artifact@v4

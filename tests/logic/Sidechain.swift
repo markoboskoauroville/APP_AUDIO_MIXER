@@ -124,7 +124,94 @@ func listTwoInputUnits() {
     print("INFO  \(n) components on this machine")
 }
 
+private func code(_ s: String) -> UInt32 { s.utf8.reduce(0) { $0 << 8 | UInt32($1) } }
+private func open(_ type: String, _ sub: String, _ manu: String) -> AudioUnit? {
+    var d = AudioComponentDescription(componentType: code(type), componentSubType: code(sub), componentManufacturer: code(manu), componentFlags: 0, componentFlagsMask: 0)
+    guard let c = AudioComponentFindNext(nil, &d) else { return nil }
+    var u: AudioUnit?; return AudioComponentInstanceNew(c, &u) == noErr ? u : nil
+}
+/// a strip as an IOProc sees it: stereo buffers in and out, a rack or none
+private final class TestStrip {
+    let ins = AudioBufferList.allocate(maximumBuffers: 3), outs = AudioBufferList.allocate(maximumBuffers: 2)
+    var chain: FXChain?, input = FXInput(), key = FXKey(), status: OSStatus = 0
+    init(_ unit: AudioUnit?, _ rate: Double) {
+        for b in [ins, outs] { for i in 0..<b.count { b[i] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 2048, mData: buf(512)) } }
+        guard let u = unit else { return }
+        status = FXStart.start(u, input, key, rate)
+        chain = status == noErr ? FXChain([u], [input], rate, keys: [FXStart.inputs(u) >= 2 ? key : nil]) : nil
+    }
+    var x: UnsafeMutablePointer<Float> { ins[1].mData!.assumingMemoryBound(to: Float.self) }      // buffer 0 is the output device's own input (v29)
+    var y: UnsafeMutablePointer<Float> { ins[2].mData!.assumingMemoryBound(to: Float.self) }
+    func run() { guard let c = chain else { return }; for i in 0..<512 { c.a0[i] = x[i]; c.a1[i] = y[i] }; c.run(512) }
+}
+private func rms(_ p: UnsafePointer<Float>, _ n: Int) -> Double { var s = 0.0; for i in 0..<n { s += Double(p[i]) * Double(p[i]) }; return sqrt(s / Double(n)) }
+
+/// music on one strip, a gated tone on another as its key: 60 blocks tone, 60 silence, 60 tone, 60 silence
+private func duckRun(_ music: TestStrip, _ voice: TestStrip, from ring: KeyRing?, rate: Double) -> (open: Float, shut: Float, loud: Double, soft: Double, first: Int) {
+    var seed: UInt32 = 1, open: Float = 1, shut: Float = 0, loud: [Double] = [], soft: [Double] = [], first = -1
+    for b in 0..<240 {
+        let on = (b / 60) % 2 == 0
+        for i in 0..<512 {
+            seed = seed &* 1664525 &+ 1013904223
+            music.x[i] = Float(Int32(bitPattern: seed)) / Float(Int32.max) * 0.2; music.y[i] = music.x[i]
+            voice.x[i] = on ? Float(0.5 * sin(2 * Double.pi * 440 * Double(b * 512 + i) / rate)) : 0; voice.y[i] = voice.x[i]
+        }
+        voice.run(); if let r = ring { KeyTap.write(r, voice.chain, voice.ins.unsafePointer, voice.outs.unsafeMutablePointer, skip: 1) }
+        music.run()
+        guard let c = music.chain else { return (0, 0, 0, 0, -1) }
+        if first < 0 && music.key.peak > 0.05 { first = b }
+        if b % 60 < 6 { continue }                                      // the block where the gate moves, the delay, the ring-out
+        let out = rms(c.res0, 512) / rms(music.x, 512)
+        if on { open = min(open, music.key.peak); soft.append(out) } else { shut = max(shut, music.key.peak); loud.append(out) }
+    }
+    return (open, shut, loud.reduce(0, +) / Double(loud.count), soft.reduce(0, +) / Double(soft.count), first)
+}
+
+func unitTests() {
+    for (sub, what) in [("SdSt", "stereo key"), ("SdMo", "mono key")] {
+        guard let u = open("aufx", sub, "MaTe") else { yes(false, "test unit \(sub) is installed on this machine (tests/probe/install.sh)"); continue }
+        let m = TestStrip(u, 48000), v = TestStrip(open("aufx", "lpas", "appl"), 48000), dry = TestStrip(nil, 48000)
+        eq(m.status, noErr, "\(what): the unit starts")
+        var r = duckRun(m, v, from: nil, rate: 48000)
+        eq(m.chain?.bad ?? -1, 0, "\(what), no source: the unit asked for its key and the host lives")
+        eq(max(r.open, r.shut), 0, "\(what), no source: its key input receives silence")
+        yes(abs(r.loud - 1) < 1e-6 && abs(r.soft - 1) < 1e-6, "\(what), no source: the music is untouched")
+        yes(m.key.able, "\(what): the unit is known to take a sidechain")
+        for (name, from) in [("a strip with a plugin", v), ("a strip without plugins", dry)] {
+            let ring = KeyRing(); m.key.reader = KeyReader(ring: ring, inRate: 48000, rate: 48000)
+            r = duckRun(m, from, from: ring, rate: 48000)
+            yes(r.open > 0.4 && r.shut < 0.01, "\(what) from \(name): sidechain_peak follows the gate (tone \(r.open), silence \(r.shut))")
+            yes(abs(r.soft - 0.1) < 0.02 && abs(r.loud - 1) < 0.02, "\(what) from \(name): the music goes down with the tone (\(r.soft)) and comes back (\(r.loud))")
+            yes(r.first >= 0 && r.first <= 2, "\(what) from \(name): the key arrives in block \(r.first)")
+            eq(m.key.reader?.underruns ?? -1, 0, "\(what) from \(name): never dry")
+        }
+        m.key.reader = nil
+        r = duckRun(m, dry, from: nil, rate: 48000)
+        eq(max(r.open, r.shut), 0, "\(what), source taken away: silence again")
+    }
+    if let u = open("aufx", "SdSt", "MaTe") {
+        let m = TestStrip(u, 48000), dry = TestStrip(nil, 44100), ring = KeyRing()
+        m.key.reader = KeyReader(ring: ring, inRate: 44100, rate: 48000)
+        // a block of 512 at 48 kHz takes 470 frames of this source and it gives 512: the two clocks are 9 % apart: the feed must live through it, drop and never crash
+        let r = duckRun(m, dry, from: ring, rate: 48000)
+        yes(r.open > 0.1 && (m.key.reader?.overruns ?? 0) > 0, "a source running far too fast: heard, the oldest dropped (\(m.key.reader?.overruns ?? 0) times)")
+    }
+    if let u = open("aumx", "mcmx", "appl") {                            // Apple's own unit with more than one input: it sums them
+        let m = TestStrip(u, 48000), dry = TestStrip(nil, 48000), ring = KeyRing()
+        eq(m.status, noErr, "Apple's AUMultiChannelMixer starts in our chain, \(FXStart.inputs(u)) input busses")
+        m.key.reader = KeyReader(ring: ring, inRate: 48000, rate: 48000)
+        let r = duckRun(m, dry, from: ring, rate: 48000)
+        yes(m.key.able && r.open > 0.4 && r.shut < 0.001, "AUMultiChannelMixer: its second bus receives the tone (\(r.open)) and silence (\(r.shut))")
+        yes(r.soft > r.loud + 1, "AUMultiChannelMixer: the tone is in its sum (\(r.soft) against \(r.loud))")
+    }
+    if let u = open("aufx", "lpas", "appl") {
+        let m = TestStrip(u, 48000)
+        yes(!m.key.able && m.chain?.keys[0] == nil, "a unit with one input: no sidechain, nothing added to its chain")
+    }
+}
+
 func sidechainTests() {
     listTwoInputUnits()
     keyFeedTests()
+    unitTests()
 }
