@@ -445,4 +445,5 @@ let col = CGRect(x: 2321, y: 0, width: 174, height: 1415)
 eq(Beside.overlap(beside(CGRect(x: 40, y: 0, width: 2480, height: 1415), column: col), col), false, "beside: no place, the slot column free")
 yes(stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { r in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { g in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { b in SlotInk.ratio(SlotInk.on([r, g, b]), [r, g, b]) >= 4.5 } } }, "slot ink: 4.5 : 1 on every colour")
 
+sidechainTests()          // v56: tests/logic/Sidechain.swift
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)
