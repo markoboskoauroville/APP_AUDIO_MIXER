@@ -40,7 +40,8 @@ enum BareTap {
         }
     }
 
-    // MARK: the test: AppAudioMixer --taptest <pid> <out.json>
+    // MARK: the test: AppAudioMixer --taptest <pid> <out.json> [kind] [auto | noauto] [muted]
+    /// kind: mixdown (as a strip) | mono | stream (the process on stream 0 of the output) | others (all but the others) | global | stream-global
     /// Started as a second copy beside the running mixer (tests/bench/voice.py tap): no API, no strips, no preferences, nothing muted,
     /// silence out. The same aggregate and the same render as a strip, two seconds, then it writes what it saw and goes.
     static let test: (pid: pid_t, out: String)? = {
@@ -54,9 +55,19 @@ enum BareTap {
             try? JSONSerialization.data(withJSONObject: r).write(to: URL(fileURLWithPath: out), options: .atomic); exit(0)
         }
         guard let o = Mixer.processObjects().first(where: { var p = pid_t(0); return read($0, kAudioProcessPropertyPID, &p, 4) && p == pid }) else { end(["error": "no audio object"]) }
-        let bare = has([o]), clock = Mixer.defaultOutputUID(), d = DSP()
-        let desc = CATapDescription(stereoMixdownOfProcesses: [o])
-        desc.uuid = UUID(); desc.name = "AAM taptest"; desc.isPrivate = true; desc.muteBehavior = .unmuted
+        let more = Array(CommandLine.arguments.drop { $0 != "--taptest" }.dropFirst(3)), kind = more.first ?? "mixdown"
+        let bare = more.contains("auto") ? false : more.contains("noauto") ? true : has([o]), clock = Mixer.defaultOutputUID(), d = DSP()
+        let others = Mixer.processObjects().filter { $0 != o }
+        let desc: CATapDescription
+        switch kind {
+        case "mono": desc = CATapDescription(monoMixdownOfProcesses: [o])
+        case "stream": desc = CATapDescription(processes: [o], deviceUID: clock, stream: 0)
+        case "others": desc = CATapDescription(stereoGlobalTapButExcludeProcesses: others)
+        case "global": desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        case "stream-global": desc = CATapDescription(excludingProcesses: others, deviceUID: clock, stream: 0)
+        default: desc = CATapDescription(stereoMixdownOfProcesses: [o])
+        }
+        desc.uuid = UUID(); desc.name = "AAM taptest"; desc.isPrivate = true; desc.muteBehavior = more.contains("muted") ? .mutedWhenTapped : .unmuted
         var t = AudioObjectID(0), a = AudioObjectID(0), p: AudioDeviceIOProcID?
         let s1 = AudioHardwareCreateProcessTap(desc, &t)
         let s2 = AudioHardwareCreateAggregateDevice(Mixer.aggregate(clock, desc.uuid.uuidString, autoStart: !bare) as CFDictionary, &a)
@@ -69,7 +80,7 @@ enum BareTap {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             if let p { AudioDeviceStop(a, p); AudioDeviceDestroyIOProcID(a, p) }
             AudioHardwareDestroyAggregateDevice(a); AudioHardwareDestroyProcessTap(t)
-            end(["version": VERSION, "bundle": bundleID(o), "auto_start": !bare, "status": [s1, s2, s3, s4].map(Int.init), "calls": d.calls, "peak": Double(d.rawPeak)])
+            end(["version": VERSION, "kind": kind, "bundle": bundleID(o), "auto_start": !bare, "status": [s1, s2, s3, s4].map(Int.init), "calls": d.calls, "peak": Double(d.rawPeak)])
         }
     }
 }
