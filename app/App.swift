@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 57
+let VERSION = 58
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -384,6 +384,7 @@ struct VersionButton: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
+        if let t = BareTap.test { BareTap.runTest(t.pid, t.out); return }
         if Bench.on { Bench.launch(); return }
         Selection.shared.install()                    // v47: arrows and wheel move the selected fader
         // v36: MASTER's colour was a salmon [127, 70, 70] from an earlier pick; it goes back to the role model's deliberate off-white, once
@@ -403,7 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Shell.shared.showWindow() }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { if Bench.on { return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { if Bench.on || BareTap.test != nil { return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 

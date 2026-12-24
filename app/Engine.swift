@@ -51,6 +51,7 @@ final class Strip: ObservableObject, Identifiable {
     @Published var clip = false                 // v33: red clip light (held 1.5 s)
     var clipSeen = 0, clipUntil = Date.distantPast
     @Published var sounding = false
+    var bare = false, bareRuns = false, bareSeen = Date.distantPast      // v58: a process without a bundle id (BareTap.swift)
     /// 0...1, for the screen. v26: the meter in its own small object, so 25 updates a second redraw two bars, not the column
     let levels = Levels()
     var meterL: Float = 0 { didSet { if levels.l != meterL { levels.l = meterL } } }
@@ -231,6 +232,7 @@ final class Mixer: ObservableObject {
             let v = p <= 0.00001 ? 0 : max(0, min(1, (20 * log10f(p) + 60) / 60))      // -60 dB ... 0 dB
             return v >= old ? v : max(v, old - 0.04)                                    // falls back slowly
         }
+        BareTap.turn(strips)
         var ml: Float = 0, mr: Float = 0
         for s in strips {
             if s.dsp.clips != s.clipSeen { s.clipSeen = s.dsp.clips; s.clipUntil = Date().addingTimeInterval(1.5) }
@@ -387,13 +389,8 @@ final class Mixer: ObservableObject {
         var st = AudioHardwareCreateProcessTap(desc, &t)
         guard st == noErr, t != kAudioObjectUnknown else { fail(s, "tap refused (\(st))"); return }
         s.tapID = t
-        let agg: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Application Audio Mixer", kAudioAggregateDeviceUIDKey: "mantra.appmixer." + UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: clockUID, kAudioAggregateDeviceClockDeviceKey: clockUID,
-            kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: clockUID]],
-            kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: false, kAudioSubTapUIDKey: desc.uuid.uuidString]]]
+        s.bare = BareTap.has(s.objects); s.bareRuns = false
+        let agg = Self.aggregate(clockUID, desc.uuid.uuidString, autoStart: !s.bare)
         var a = AudioObjectID(kAudioObjectUnknown)
         st = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &a)
         guard st == noErr, a != kAudioObjectUnknown else { fail(s, "device refused (\(st))"); return }
@@ -424,11 +421,19 @@ final class Mixer: ObservableObject {
         }
         guard st == noErr, let pp = p else { fail(s, "no IOProc (\(st))"); return }
         s.procID = pp
-        st = AudioDeviceStart(a, pp)
+        st = s.bare ? noErr : AudioDeviceStart(a, pp)              // v58: a bare one starts when it sounds (BareTap.turn)
         guard st == noErr else { fail(s, "would not start (\(st)). System Audio Recording allowed?"); return }
         s.builtFor = s.objects; s.builtOut = uid; s.builtInRate = inR; s.builtOutRate = outR; s.builtInUID = inUID; s.builtDirect = direct
         if !s.error.isEmpty { s.error = "" }
         if !permission.isEmpty { permission = "" }
+    }
+    static func aggregate(_ clockUID: String, _ tapUID: String, autoStart: Bool) -> [String: Any] {
+        [kAudioAggregateDeviceNameKey: "Application Audio Mixer", kAudioAggregateDeviceUIDKey: "mantra.appmixer." + UUID().uuidString,
+         kAudioAggregateDeviceMainSubDeviceKey: clockUID, kAudioAggregateDeviceClockDeviceKey: clockUID,
+         kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
+         kAudioAggregateDeviceTapAutoStartKey: autoStart,
+         kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: clockUID]],
+         kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: false, kAudioSubTapUIDKey: tapUID]]]
     }
     /// v29: a device's id from its UID
     static func device(uid: String) -> AudioObjectID {
@@ -455,7 +460,7 @@ final class Mixer: ObservableObject {
     func teardown(_ s: Strip) {
         s.bridge?.stop(); s.bridge = nil
         if let p = s.procID, s.aggID != kAudioObjectUnknown { AudioDeviceStop(s.aggID, p); AudioDeviceDestroyIOProcID(s.aggID, p) }
-        s.procID = nil
+        s.procID = nil; s.bareRuns = false
         if s.aggID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(s.aggID); s.aggID = AudioObjectID(kAudioObjectUnknown) }
         if s.tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(s.tapID); s.tapID = AudioObjectID(kAudioObjectUnknown) }
         s.builtFor = []; s.builtOut = ""
