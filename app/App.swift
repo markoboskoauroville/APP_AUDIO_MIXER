@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 56
+let VERSION = 57
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -279,10 +279,10 @@ struct Root: View {
                 Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
                 Text(Shell.title).font(K.cond(26)).tracking(0.5)
                 Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
-                Text("v\(VERSION)").font(K.cond(13)).foregroundStyle(K.dim)
             }
             .padding(.horizontal, 4).padding(.vertical, 3)
             .overlay(DragOut(tip: "\(APP_NAME). Drag to move the window."))
+            VersionButton()
             if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(K.val(15)).tracking(0.5).foregroundStyle(K.accent2) }
         }.fixedSize()
     }
@@ -360,6 +360,28 @@ struct Root: View {
     }
 }
 
+/// v57 (Marko, 24.12.2026: "Put the version number at the top and when I click it, I go to update ... No, no question asked."): the
+/// version is a button that looks for a newer one now; the updater's short line stands beside it. The updater also looks by itself
+/// and installs, but waits until nothing has sounded for ten seconds, because the swap cuts the sound for a moment.
+final class UpdateLine: ObservableObject {
+    static let shared = UpdateLine()
+    @Published var text = ""
+    func start() {
+        Updater.onStatus = { [weak self] t in self?.text = t }
+        Updater.mayRestart = { Mixer.shared.silent }
+    }
+}
+struct VersionButton: View {
+    @ObservedObject var u = UpdateLine.shared
+    var body: some View {
+        Button { Updater.checkAtStart(delay: 0, manual: true) } label: {
+            Text(u.text.isEmpty ? "v\(VERSION)" : "v\(VERSION)  \(u.text)").font(K.cond(13)).foregroundStyle(u.text.isEmpty ? K.dim : K.accent)
+                .padding(.horizontal, 6).frame(height: 24).contentShape(Rectangle())
+        }.buttonStyle(.plain).focusEffectDisabled().pressHover().help("Version \(VERSION). Click to look for a newer one; it installs itself.")
+            .accessibilityLabel("Version \(VERSION), look for an update").accessibilityIdentifier("version")
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         if Bench.on { Bench.launch(); return }
@@ -371,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         E16Theme.accent = { K.accent }; E16Theme.dim = { K.dim }; E16Theme.hot = { K.hot }; E16Theme.meter = { K.meterBar }
         E16Theme.panelBG = { AnyShapeStyle(K.bg) }; E16Theme.ink = { K.ink }
-        E16Link.migrate(); E16Hub.shared.start(app: APP_NAME); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
+        E16Link.migrate(); E16Hub.shared.start(app: APP_NAME); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); UpdateLine.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
         // v17 detachable into its own window (Detach.swift)
         Shell.shared.start()

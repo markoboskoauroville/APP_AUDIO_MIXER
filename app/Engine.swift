@@ -144,7 +144,9 @@ final class Mixer: ObservableObject {
             scan()
             scanTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.scan() }
         }
-        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 25, repeats: true) { [weak self] _ in self?.meters() }
+        // v57: in the common modes, so the meters (here and on a remote) do not stop while a menu is open or the window is resized
+        let mt = Timer(timeInterval: 1.0 / 25, repeats: true) { [weak self] _ in self?.meters(); Push.shared.turn() }
+        RunLoop.main.add(mt, forMode: .common); meterTimer = mt
     }
 
     // MARK: levels
@@ -296,7 +298,11 @@ final class Mixer: ObservableObject {
         return (n, n, nil)
     }
 
+    /// no strip has sounded for ten seconds: a restart (an update) cuts nobody's music
+    var silent: Bool { !strips.contains { Date().timeIntervalSince($0.lastSound) < 10 } }
+
     func scan() {
+        if Bench.on { Bench.outs(); return }            // v57: the bench never looks at a real app (until v56 POST /set {out} brought them in and tapped them)
         let me = getpid()
         let rival = NSWorkspace.shared.runningApplications.compactMap { Self.rivals[$0.bundleIdentifier ?? ""] }.first
         let c = rival.map { "\($0) is running. It is a per-app mixer too: two mixers double the sound. Quit \($0) and this mixer takes over; until then it holds no taps." } ?? ""
@@ -369,7 +375,7 @@ final class Mixer: ObservableObject {
 
     // MARK: the tap of one app
     private func build(_ s: Strip, _ uid: String) {
-        guard !uid.isEmpty, !s.objects.isEmpty else { return }
+        guard !Bench.on, !uid.isEmpty, !s.objects.isEmpty else { return }
         // v51: the app plays into the device its process objects name (rate IN); this strip is heard on `uid` (rate OUT). Same rate, or the
         // same device: today's path, untouched. Else the tap runs on the device the app plays into and a bridge converts.
         let inUID = s.inUID.isEmpty ? Self.defaultOutputUID() : s.inUID      // v51: read from the app's own process objects (playsInto), not the Mac's default

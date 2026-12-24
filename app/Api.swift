@@ -13,7 +13,8 @@ final class Api {
 
     func start(_ p: UInt16 = 8855) {
         port = p
-        let params = NWParameters.tcp
+        let tcp = NWProtocolTCP.Options(); tcp.noDelay = true          // v57: a meter frame leaves at once
+        let params = NWParameters(tls: nil, tcp: tcp)
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: p)!)
         guard let l = try? NWListener(using: params) else { if p < 8860 { start(p + 1) }; return }
         l.stateUpdateHandler = { [weak self] st in
@@ -47,6 +48,10 @@ final class Api {
             var buf = have
             if let d = data { buf.append(d) }
             if let r = self.parse(buf) {
+                if r.method == "GET", r.path == "/ws", r.headers["upgrade"]?.lowercased() == "websocket", let key = r.headers["sec-websocket-key"], Push.ownPage(r.headers) {
+                    DispatchQueue.main.async { Push.shared.add(c, key: key) }      // v57: from here on the mixer talks (Push.swift)
+                    return
+                }
                 DispatchQueue.main.async {
                     let (code, ctype, body) = self.route(r)
                     var head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
@@ -125,10 +130,13 @@ final class Api {
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
+        // v57: the bench has nothing to do with the Mac's own sound: it changes no device, no rate, and closes nobody's app
+        if Bench.on, r.method == "POST", ["/output", "/input", "/rate", "/takeover"].contains(r.path) { return fail("not on the bench", 409) }
         switch (r.method, r.path) {
         case ("GET", "/"):
             return json(["about": "Application Audio Mixer (Mantra) v\(VERSION). One fader per app that makes sound.",
                          "GET /apps": "every strip: name, db, mute, meter, ducked",
+                         "GET /ws": "WebSocket (v57): the whole state at connect, then every change as it happens and the meters 25 times a second (app/Push.swift has the frames)",
                          "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51)",
                          "POST /rate": "{device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
@@ -169,7 +177,7 @@ final class Api {
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
-                         "master": Master.shared.json, "e16": e16Summary(),
+                         "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json,
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit]])
         case ("POST", "/master"):
             let ms = Master.shared

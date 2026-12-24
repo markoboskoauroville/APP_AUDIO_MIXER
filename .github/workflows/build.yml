@@ -24,6 +24,9 @@ jobs:
       - name: Sidechain through the running app
         run: python3 tests/bench/sidechain.py "build/$APP.app"
         timeout-minutes: 5
+      - name: Meters and changes pushed to a remote
+        run: python3 tests/bench/push.py "build/$APP.app"
+        timeout-minutes: 3
       - name: Pack
         run: cd build && ditto -c -k --keepParent "$APP.app" app.zip
       - uses: actions/upload-artifact@v4

@@ -24,7 +24,13 @@ enum Bench {
             let s = Strip(id: "bench.\(k)", name: names[k % names.count], icon: nil, db: 0)
             s.sounding = true; m.strips.append(s); m.restoreRack(s)
         }
-        m.findPanel(); m.apply(); play()
+        m.findPanel(); outs(); m.apply(); play()
+    }
+    /// v57: what a scan does here: the Mac's devices are read, each strip says where it would play; no process, no tap
+    static func outs() {
+        let m = Mixer.shared; m.refreshOuts()
+        for s in m.strips { s.builtOut = m.outFor(s, m.defaultOut) }
+        m.apply()
     }
 
     // a 440 Hz sine in buffers of 512 through every rack, at the speed of real sound; what comes out is only looked at
@@ -49,6 +55,7 @@ enum Bench {
             let level = still.contains(s.id) ? 0 : 0.1
             guard let c = s.dsp.chain else {
                 if hasRack.contains(s.id) { dry += 1 }
+                s.dsp.peakL = max(s.dsp.peakL, Float(level)); s.dsp.peakR = s.dsp.peakL          // v57: a strip without plugins has a meter too
                 if let k = s.dsp.key { for i in 0..<512 { flat[i] = Float(level * sin(phase + Double(i) * 2 * .pi * 440 / 48000)) }; k.write(flat, flat, frames: 512) }
                 continue
             }
