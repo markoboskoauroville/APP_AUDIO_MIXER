@@ -34,7 +34,19 @@ enum Snap {
 enum PluginSearch {
     struct Item: Equatable { let name: String, maker: String }
     static let nothing = "nothing matches"
-    static func match(_ list: [Item], _ typed: String) -> [Int] { Array(list.indices) }
+    static func words(_ typed: String) -> [String] { plain(typed).split(whereSeparator: \.isWhitespace).map(String.init) }
+    /// every typed word must stand somewhere in the name or the maker: any case, any place, any order. Accents and the signs inside
+    /// a name need not be typed: "proq" and "pro q" both find Pro-Q 3
+    static func match(_ list: [Item], _ typed: String) -> [Int] {
+        let ws = words(typed).map { ($0, bare($0)) }
+        if ws.isEmpty { return Array(list.indices) }
+        return list.indices.filter { i in
+            let texts = [plain(list[i].name), plain(list[i].maker)], bares = texts.map(bare)
+            return ws.allSatisfy { w, b in texts.contains { $0.contains(w) } || (!b.isEmpty && bares.contains { $0.contains(b) }) }
+        }
+    }
+    private static func plain(_ t: String) -> String { t.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+    private static func bare(_ t: String) -> String { String(t.filter { $0.isLetter || $0.isNumber }) }
 }
 
 enum Order {

@@ -6,19 +6,18 @@ import AppKit
 
 struct AddEffect: View {
     let s: Strip
+    @State private var choosing = false
     var body: some View {
-        Menu {
-            if let p = Mixer.patchWork { Button("Blue Cat PatchWork (rack)") { Mixer.shared.addEffect(s, p) }; Divider() }
-            ForEach(Mixer.fxMakers, id: \.self) { mk in
-                Menu(mk) { ForEach(Mixer.fxList.filter { $0.manufacturerName == mk }, id: \.self) { c in Button(c.name) { Mixer.shared.addEffect(s, c) } } }
-            }
-        } label: {
+        Button { choosing = true } label: {
             Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(K.accent)
                 .frame(maxWidth: .infinity).frame(height: 30).contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).frame(maxWidth: .infinity)
+        .buttonStyle(.plain).frame(maxWidth: .infinity)
         .background(K.well, in: RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).stroke(K.line, lineWidth: 1))
         .pressHover().help("Add a plugin at the end of the chain").accessibilityLabel("Add a plugin").accessibilityIdentifier("plugin-add")
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {               // v58: the shared chooser, with its search box
+            PluginChooser(strip: s, add: { Mixer.shared.addEffect(s, $0) }, close: { choosing = false })
+        }
     }
 }
 

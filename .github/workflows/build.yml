@@ -27,6 +27,9 @@ jobs:
       - name: Meters and changes pushed to a remote
         run: python3 tests/bench/push.py "build/$APP.app"
         timeout-minutes: 3
+      - name: Search box of the plug-in chooser
+        run: python3 tests/bench/chooser.py "build/$APP.app"
+        timeout-minutes: 3
       - name: Pack
         run: cd build && ditto -c -k --keepParent "$APP.app" app.zip
       - uses: actions/upload-artifact@v4

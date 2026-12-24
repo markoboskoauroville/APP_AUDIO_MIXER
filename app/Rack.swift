@@ -50,7 +50,6 @@ extension Mixer {
         let all = m.components(matching: d) + m.components(matching: e)
         return all.sorted { ($0.manufacturerName + $0.name).localizedCaseInsensitiveCompare($1.manufacturerName + $1.name) == .orderedAscending }
     }()
-    static var fxMakers: [String] { Array(Set(fxList.map { $0.manufacturerName })).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
     static var patchWork: AVAudioUnitComponent? { fxList.first { $0.name.lowercased().contains("patchwork") && !$0.name.lowercased().contains("synth") } }
     static func findEffect(_ q: String) -> AVAudioUnitComponent? {
         let l = q.lowercased()
@@ -189,10 +188,11 @@ extension Mixer {
     }
 }
 
-/// the small view of a rack inside a strip, MASTER too: one slot per effect (v53) and the + menu
+/// the small view of a rack inside a strip, MASTER too: one slot per effect (v53) and + FX
 struct RackView: View {
     @ObservedObject var s: Strip
     let tint: Color
+    @State private var choosing = false
     var body: some View {
         VStack(spacing: 2) {
             ForEach(s.fx) { u in FXSlot(s: s, u: u, tint: tint) }
@@ -202,13 +202,12 @@ struct RackView: View {
                         .frame(width: 70, height: 16).overlay(RoundedRectangle(cornerRadius: 3).stroke(K.accent.opacity(0.7), lineWidth: 1)).contentShape(Rectangle())
                 }.buttonStyle(.plain).pressHover().help("Put \(r.unit.short) back, with its settings")
             }
-            Menu {
-                if let p = Mixer.patchWork { Button("Blue Cat PatchWork (rack)") { Mixer.shared.addEffect(s, p, window: true) }; Divider() }
-                ForEach(Mixer.fxMakers, id: \.self) { mk in
-                    Menu(mk) { ForEach(Mixer.fxList.filter { $0.manufacturerName == mk }, id: \.self) { c in Button(c.name) { Mixer.shared.addEffect(s, c, window: true) } } }
-                }
-            } label: { Text("+ FX").font(.system(size: 9, weight: .bold)) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 70, height: 16)
+            Button { choosing = true } label: {
+                Text("+ FX").font(.system(size: 9, weight: .bold)).frame(width: 70, height: 16).contentShape(Rectangle())
+            }.buttonStyle(.plain).pressHover().help("Add a plug-in").accessibilityLabel("Add a plug-in").accessibilityIdentifier("strip-plugin-add")
+            .popover(isPresented: $choosing, arrowEdge: .trailing) {         // v58: the shared chooser, with its search box
+                PluginChooser(strip: s, add: { Mixer.shared.addEffect(s, $0, window: true) }, close: { choosing = false })
+            }
             .background(K.well, in: RoundedRectangle(cornerRadius: 3))
         }
     }
