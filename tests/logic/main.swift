@@ -445,5 +445,25 @@ let col = CGRect(x: 2321, y: 0, width: 174, height: 1415)
 eq(Beside.overlap(beside(CGRect(x: 40, y: 0, width: 2480, height: 1415), column: col), col), false, "beside: no place, the slot column free")
 yes(stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { r in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { g in stride(from: 0.0, through: 1.0, by: 0.05).allSatisfy { b in SlotInk.ratio(SlotInk.on([r, g, b]), [r, g, b]) >= 4.5 } } }, "slot ink: 4.5 : 1 on every colour")
 
+// ---- v58: the search box of the plug-in chooser
+let shelf: [PluginSearch.Item] = [("AULowpass", "Apple"), ("AUHighpass", "Apple"), ("BC PatchWork", "Blue Cat Audio"), ("FabFilter Pro-C 2", "FabFilter"),
+                                  ("FabFilter Pro-Q 3", "FabFilter"), ("Gullfoss", "Soundtheory"), ("Réverbe", "Été")].map { PluginSearch.Item(name: $0.0, maker: $0.1) }
+func found(_ t: String) -> [String] { PluginSearch.match(shelf, t).map { shelf[$0].name } }
+eq(found(""), shelf.map(\.name), "search: empty box = the whole list, in its order")
+eq(found("   "), shelf.map(\.name), "search: only spaces = the whole list")
+eq(found("pass"), ["AULowpass", "AUHighpass"], "search: characters in the middle of a name")
+eq(found("GULL"), ["Gullfoss"], "search: any case")
+eq(found("apple"), ["AULowpass", "AUHighpass"], "search: the maker counts")
+eq(found("pro q"), ["FabFilter Pro-Q 3"], "search: two words, pro q finds Pro-Q 3")
+eq(found("q pro"), ["FabFilter Pro-Q 3"], "search: the words in any order")
+eq(found("proq"), ["FabFilter Pro-Q 3"], "search: the hyphen need not be typed")
+eq(found("pro-q"), ["FabFilter Pro-Q 3"], "search: the hyphen may be typed")
+eq(found("cat patch"), ["BC PatchWork"], "search: one word from the maker, one from the name")
+eq(found("reverbe ete"), ["Réverbe"], "search: accents need not be typed")
+eq(found("-"), ["FabFilter Pro-C 2", "FabFilter Pro-Q 3"], "search: a lone hyphen is a character too")
+eq(found("gull pro"), [], "search: every word must fit")
+eq(found("xyz"), [], "search: no match = empty")
+eq(PluginSearch.nothing, "nothing matches", "search: the line for an empty answer")
+
 sidechainTests()          // v56: tests/logic/Sidechain.swift
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)

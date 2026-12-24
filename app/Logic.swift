@@ -29,6 +29,14 @@ enum Snap {
     static func sorted(_ a: [String]) -> [String] { a.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
 }
 
+/// v58: which plug-ins of a list fit the typed characters. One function over a plain list, with no window in it: the chooser asks it
+/// today (Chooser.swift), a remote may ask it later. The answer is the places in the list, in the list's own order.
+enum PluginSearch {
+    struct Item: Equatable { let name: String, maker: String }
+    static let nothing = "nothing matches"
+    static func match(_ list: [Item], _ typed: String) -> [Int] { Array(list.indices) }
+}
+
 enum Order {
     /// one step up or down the chain; nil when there is nowhere to go
     static func moved<T>(_ a: [T], from i: Int, by d: Int) -> [T]? {
