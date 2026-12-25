@@ -94,7 +94,7 @@ final class Api {
 
     private func strip(_ s: Strip) -> [String: Any] {
         let m = Mixer.shared
-        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
+        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "hidden": m.hidden.contains(s.id), "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
                 "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any]).merging($0.keyJson) { a, _ in a } },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
@@ -124,6 +124,7 @@ final class Api {
         }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop)],   // v61
+                "front": StripMenu.drawn(), "menu": Bench.menu,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
                 "window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
                 "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards, "windows": PluginWindows.shared.json, "chooser": ChooserModel.live?.json ?? [:] as [String: Any],
@@ -144,6 +145,8 @@ final class Api {
                          "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51)",
                          "POST /rate": "{device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
+                         "GET /hidden": "the ids of the strips hidden from the window (hidden is not muted), and whether they are shown now (v64)",
+                         "POST /hidden": "{app: name or id, hide: bool}  hide or unhide one strip; {show: bool}  show or hide the hidden ones (v64)",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
@@ -184,7 +187,8 @@ final class Api {
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
                          "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json, "input_level": InputLevel.shared.json,
-                         "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit]])
+                         "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit, "menus": StripMenu.opened],
+                         "hidden": ["shown": m.showHidden, "ids": m.hidden.sorted()] as [String: Any]])
         case ("POST", "/master"):
             let ms = Master.shared
             if let d = r.body["db"] as? NSNumber {
@@ -262,6 +266,17 @@ final class Api {
                 else if let d = Outs.find(o, in: m.outs) { m.setOut(s, uid: d.uid) } else { return fail("no such output; GET /outputs lists them", 404) }
             }
             return json(["ok": true, "app": strip(s)])
+        case ("GET", "/hidden"), ("POST", "/hidden"):
+            if r.method == "POST" {
+                guard r.body["app"] != nil || r.body["show"] is Bool else { return fail("app and hide, or show") }
+                if let q = r.body["app"] as? String {
+                    guard let on = r.body["hide"] as? Bool else { return fail("hide: true or false") }
+                    guard let id = m.hidden.contains(q) ? q : m.find(q)?.id else { return fail("no such app; GET /apps lists them", 404) }
+                    m.setHidden(id, on)
+                }
+                if let on = r.body["show"] as? Bool { m.setShowHidden(on) }
+            }
+            return json(["ok": true, "hidden": m.hidden.sorted(), "shown": m.showHidden])
         case ("GET", "/outputs"):
             m.refreshOuts()
             return json(["default": m.outName(m.defaultOut), "outputs": m.outs.map { ["name": $0.name, "uid": $0.uid, "default": $0.uid == m.defaultOut] as [String: Any] }])

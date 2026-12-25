@@ -231,7 +231,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
         let scr = shown ?? NSScreen.main ?? screens.first
         guard let scr = scr, small || shown == nil || !scr.visibleFrame.contains(NSPoint(x: w.frame.minX + 40, y: w.frame.maxY - 10)) else { return }
         let vf = scr.visibleFrame
-        let strips = max(Mixer.shared.strips.count, 4)
+        let strips = max(Mixer.shared.front.count, 4)
         let cw = min(vf.width - 40, max(minContent.width, CGFloat(10 + 112 + 19 + strips * 118 + 10)))
         let ch = min(vf.height - 40, 640)
         var f = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: cw, height: max(ch, minContent.height)))

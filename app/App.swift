@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 63
+let VERSION = 64
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -235,13 +235,15 @@ struct StripView: View {
                     .background(s.mute ? Color(white: 0.20) : tint.opacity(0.90), in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(s.mute ? Color(white: 0.45) : E16Palette.ink(tile))
             }.buttonStyle(.plain).pressHover()
-                .overlay(RightClick { picking = true })
+                .background(Mark(part: .name, id: s.id, colour: { picking = true }))
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
-                .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.problem)
+                .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: hide it, its colour." : "\(s.name): click to switch the channel off. Right-click: hide it, its colour.") : s.problem)
         }
         .padding(.vertical, 10).noted(s.id, "strip").coordinateSpace(name: "strip").frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(s.problem) } }
         .selectable(s.id, tint: tint)                 // v47: click = selected, arrows and wheel move it
+        .opacity(m.hidden.contains(s.id) ? 0.35 : 1)  // v64: a hidden strip, shown for the moment
+        .background(Mark(part: .strip, id: s.id, name: s.name, hidden: m.hidden.contains(s.id)))
     }
 }
 
@@ -336,17 +338,17 @@ struct Root: View {
             // fit the available space"): the strips take the window's height (faders grow and shrink with it, down to 260 pt, below
             // that the area scrolls) and share its width (each strip from 112 to 220 pt; narrower than that, the apps scroll sideways)
             GeometryReader { g in
-                let (w, over) = Split.strips(m.strips.count, mixer: g.size.width)
+                let (w, over) = Split.strips(m.front.count, mixer: g.size.width)
                 let high = Split.high(view: g.size.height, rows: m.rackRows, over: over)
                 ScrollView(.vertical) {
                     HStack(spacing: 0) {
                         // v50: when the strips run over, the thick scroller has a lane of its own under them, and MASTER ends on their line
                         MasterStrip().padding(.leading, 10).padding(.top, 10).padding(.bottom, 10 + (over ? Split.bar + 4 : 0))
                         Rectangle().fill(K.line).frame(width: 1).padding(.vertical, 18).padding(.horizontal, 9)
-                        if m.strips.isEmpty {
-                            Text("No app is making sound. A strip appears when one does.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if m.front.isEmpty {
+                            Text(m.strips.isEmpty ? "No app is making sound. A strip appears when one does." : "Every strip is hidden. Right-click: Show hidden strips.").font(.system(size: 13)).foregroundStyle(K.dim).frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
-                            MixScroll(count: m.strips.count, each: w, over: over, height: high - (over ? 4 : 0))
+                            MixScroll(count: m.front.count, each: w, over: over, height: high - (over ? 4 : 0))
                                 .frame(width: max(0, g.size.width - Split.masterZone), height: high - (over ? 4 : 0)).frame(height: high, alignment: .top)
                         }
                     }.frame(height: high)
@@ -355,6 +357,7 @@ struct Root: View {
             }.frame(maxHeight: .infinity)
         }
         .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 300, alignment: .top)
+        .background(Mark(part: .mixer))                       // v64: right-click anywhere here = the menu (Hide.swift)
     }
 }
 
@@ -383,7 +386,7 @@ struct VersionButton: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         if Bench.on { Bench.launch(); return }
-        Selection.shared.install()                    // v47: arrows and wheel move the selected fader
+        Selection.shared.install(); StripMenu.install()   // v47: arrows and wheel move the selected fader; v64: the right-click menu
         // v36: MASTER's colour was a salmon [127, 70, 70] from an earlier pick; it goes back to the role model's deliberate off-white, once
         if !UserDefaults.standard.bool(forKey: "v36.masterColour") {
             if (UserDefaults.standard.array(forKey: "colour.master") as? [Int]) == [127, 70, 70] { UserDefaults.standard.removeObject(forKey: "colour.master") }
@@ -464,7 +467,7 @@ struct MasterStrip: View {
                     .background(ms.mute ? Color(white: 0.20) : tint.opacity(0.90), in: RoundedRectangle(cornerRadius: 4))
                     .foregroundStyle(ms.mute ? Color(white: 0.45) : E16Palette.ink(tile))
             }.buttonStyle(.plain).pressHover().disabled(!ms.canMute)
-                .overlay(RightClick { picking = true })
+                .background(Mark(part: .name, id: Master.id, colour: { picking = true }))
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
         }
@@ -473,6 +476,7 @@ struct MasterStrip: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint.opacity(0.35), lineWidth: 1))
         .overlay(alignment: .top) { if !rack.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(rack.problem) } }
         .selectable(Master.id, tint: tint)            // v47
+        .background(Mark(part: .strip, id: Master.id, name: "MASTER"))
     }
 }
 

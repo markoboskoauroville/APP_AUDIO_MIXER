@@ -97,7 +97,10 @@ final class Mixer: ObservableObject {
     static let shared = Mixer()
     @Published var strips: [Strip] = [] { didSet { countRows() } }
     @Published private(set) var rackRows = 2             // v60: the rows of the longest rack: its slots, the empty one, UNDO, + FX
-    func countRows() { let n = rackStrips.map { $0.fx.count + ($0.removed.isEmpty ? 0 : 1) + 2 }.max() ?? 2; if n != rackRows { rackRows = n } }
+    /// v64: the strips Marko hid, by id, and whether the window draws them all the same (Hide.swift)
+    @Published var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
+    @Published var showHidden = false
+    func countRows() { let n = (front + [masterRack]).map { $0.fx.count + ($0.removed.isEmpty ? 0 : 1) + 2 }.max() ?? 2; if n != rackRows { rackRows = n } }
     @Published var outs: [OutDev] = []          // every device that can play (v16)
     @Published var defaultOut = ""              // the UID of the Mac's default output
     @Published var rateLine = ""                // v51: one plain line when a rate change was refused

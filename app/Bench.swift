@@ -13,7 +13,7 @@ enum Bench {
     static let earOpens = 0.1, earCloses = 0.04
     static func launch() {
         NSApp.setActivationPolicy(.accessory)
-        Selection.shared.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
+        Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
     }
     static func window(_ w: NSWindow) {
         if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
@@ -76,6 +76,15 @@ enum Bench {
         phase = (phase + 512 * 2 * .pi * 440 / 48000).truncatingRemainder(dividingBy: 2 * .pi)
     }
 
+    /// v64: what the next right-click menu does: nil = open it, "" = only be read, else the entry to choose
+    private static var pick: String? = ""
+    static var menu: [String] = []
+    static func took(_ m: NSMenu) -> Bool {
+        menu = m.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        guard let t = pick else { return false }
+        if let k = m.items.firstIndex(where: { $0.title == t && !$0.isSeparatorItem }) { m.performActionForItem(at: k) }
+        return true
+    }
     private static func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ n: Int) {
         if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: t == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
     }
@@ -105,6 +114,9 @@ enum Bench {
             let sub = mn.items.first { $0.title == "SIDECHAIN" }?.submenu
             if let t = b["sidechain"] as? String, let sub, let k = sub.items.firstIndex(where: { $0.title == t }) { sub.performActionForItem(at: k) }
             return ["ok": true, "items": mn.items.map(\.title), "sidechain": sub?.items.filter { !$0.isSeparatorItem }.map { ($0.state == .on ? "* " : "") + $0.title } ?? []]
+        case "/bench/right":                                       // v64: a right click at x, y; pick = an entry, open = really open the menu
+            pick = b["open"] as? Bool == true ? nil : (b["pick"] as? String ?? ""); menu = []
+            event(.rightMouseDown, p, w, 1); event(.rightMouseUp, p, w, 1); return ["ok": true]
         case "/bench/look":
             look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); Mixer.shared.scan()
             return ["ok": true]

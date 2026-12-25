@@ -125,7 +125,7 @@ struct StripsRow: View {
     let each: CGFloat, height: CGFloat
     var body: some View {
         HStack(spacing: Split.stripGap) {
-            ForEach(m.strips) { s in StripView(s: s, width: each) }
+            ForEach(m.front) { s in StripView(s: s, width: each) }
         }
         .padding(.vertical, 10).padding(.trailing, Split.stripTail)
         .frame(height: height)
@@ -158,7 +158,7 @@ final class SplitStore: ObservableObject {
     @Published var wish: CGFloat = CGFloat(UserDefaults.standard.double(forKey: "mixerWidth"))
     func set(_ w: CGFloat, keep: Bool) { if wish != w { wish = w }; if keep { UserDefaults.standard.set(Double(w), forKey: "mixerWidth") } }
     /// double click: exactly all strips
-    func fitStrips() { set(Split.allStrips(Mixer.shared.strips.count), keep: true) }
+    func fitStrips() { set(Split.allStrips(Mixer.shared.front.count), keep: true) }
 }
 
 /// the line between the two sides: thin to look at, 11 pt to grab, copper under the pointer

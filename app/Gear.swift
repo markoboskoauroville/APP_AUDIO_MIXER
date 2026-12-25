@@ -34,6 +34,7 @@ struct GearButton<Content: View>: View {
             .help("Settings")
             .accessibilityElement(children: .ignore).accessibilityLabel("Settings").accessibilityIdentifier("settings")
             .accessibilityAddTraits(.isButton).accessibilityAction(.default) { shown.toggle() }
+            .onReceive(NotificationCenter.default.publisher(for: .openGear)) { _ in shown = true }      // "Settings…" of a menu
             .popover(isPresented: $shown, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Settings").font(.system(size: 13, weight: .semibold))
@@ -48,6 +49,8 @@ struct GearButton<Content: View>: View {
             }
     }
 }
+/// post it to open the gear from anywhere in the app
+extension Notification.Name { static let openGear = Notification.Name("mantra.gear.open") }
 extension GearButton where Content == EmptyView {
     init(beforeUninstall: (() -> Void)? = nil) { self.init(beforeUninstall: beforeUninstall, content: { EmptyView() }) }
 }
