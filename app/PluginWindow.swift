@@ -52,6 +52,14 @@ final class PluginGuest {
         if let v = view, v.superview === room { v.removeFromSuperview() }      // not from a room that has taken it since
         view = nil
     }
+    /// v69: out of its window for good. A Waves interface throws its own inner view away when it leaves a window and stays empty in
+    /// the next one (measured 26.12.2026), so no interface is used twice: the next opening asks the plugin's factory for a fresh one.
+    /// Only a unit without a factory of its own (AUv3) keeps the one it gave: asked again, it gives none.
+    func retire(_ u: FXUnit) {
+        guard let v = view else { return }
+        drop()
+        if u.fresh, u.vc?.view === v { u.vc = nil }
+    }
 }
 
 /// every plugin window there is, one per plugin
@@ -173,10 +181,10 @@ final class PluginWindows: NSObject, NSWindowDelegate {
     func windowWillClose(_ n: Notification) {
         guard let w = n.object as? NSWindow, let found = wins.first(where: { $0.value.window === w }) else { return }
         let (id, x) = found
-        x.guest.drop()
+        x.guest.retire(x.u)
         wins[id] = nil
         x.u.floating = false
-        RackHost.shared.refresh()                          // the card takes its view back
+        RackHost.shared.refresh()                          // the card asks for a view of its own
         DispatchQueue.main.async { _ = w }                 // it lives until it has finished closing
     }
 

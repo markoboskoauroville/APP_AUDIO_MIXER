@@ -22,6 +22,7 @@ final class FXUnit: ObservableObject, Identifiable {
     var keyName = ""                              // and that strip's name, for when its app is not running
     var inited = false
     var vc: NSViewController?
+    var fresh = false                             // v69: `vc` came from the unit's own view factory, which makes a new one for every opening
     @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
     @Published var rackOff = false                // v65: its strip's whole rack is bypassed (Strip.rackOff)

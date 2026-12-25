@@ -7,6 +7,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import AudioToolbox
 
 struct StripeIcon: View {
     let symbol: String
@@ -87,7 +88,7 @@ final class RackCard: NSView {
     deinit { drop() }
     private var grey: AnyCancellable?
 
-    /// the interface comes in once and stays; only `drop` takes it out
+    /// the interface comes in once and stays as long as the card is in a window
     func attach() {
         guard guest == nil, !u.floating, let c = u.vc else { return }
         wait.isHidden = true
@@ -102,7 +103,19 @@ final class RackCard: NSView {
         guard guest == nil else { return }
         wait.stringValue = on ? "Open in its own window" : "Opening…"; wait.isHidden = false
     }
-    func drop() { box.drop() }
+    func drop() { box.retire(u) }
+    /// v69: the card has left its window (the side rack closed, another app's rack, a new drawer): its interface is not used again.
+    /// Afterwards, not inside AppKit's own walk through the views; back in a window by then, it gets a fresh one.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { left = true }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.left { self.left = false; self.drop() }
+            if self.window != nil, self.guest == nil { RackHost.shared.refresh() }
+        }
+    }
+    private var left = false
     var item: RackMath.Item { .init(open: u.open, size: guest == nil ? CGSize(width: 100, height: 44) : u.viewSize) }
 
     func put(_ p: RackMath.Spot, width: CGFloat) {
@@ -168,7 +181,7 @@ final class RackHost: NSView {
             if c.info.count != now.count { c.info.count = now.count }
             if c.superview !== doc { doc.addSubview(c) }
             c.away(u.floating)
-            if u.open && !u.floating { if u.vc == nil { m.loadView(u) } else { c.attach() } }
+            if u.open && !u.floating && c.window != nil { if u.vc == nil { m.loadView(u) } else { c.attach() } }
         }
         lay()
     }
@@ -208,11 +221,29 @@ struct RackView2: NSViewRepresentable {
 }
 
 extension Mixer {
-    /// the plugin's own view, asked for once
+    /// v69: a new interface from the factory the unit names (kAudioUnitProperty_CocoaUI). requestViewController gives one only the first
+    /// time: asked again after the first was let go it answers nil, for Waves, FabFilter, Gullfoss and soothe3 alike (measured 26.12.2026).
+    static func factoryView(_ unit: AudioUnit) -> NSViewController? {
+        var size: UInt32 = 0
+        guard AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, &size, nil) == noErr, size >= UInt32(MemoryLayout<AudioUnitCocoaViewInfo>.size) else { return nil }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioUnitCocoaViewInfo>.alignment); defer { raw.deallocate() }
+        guard AudioUnitGetProperty(unit, kAudioUnitProperty_CocoaUI, kAudioUnitScope_Global, 0, raw, &size) == noErr else { return nil }
+        let info = raw.load(as: AudioUnitCocoaViewInfo.self)             // both come to us with a retain of their own; one class is all we use
+        let url = info.mCocoaAUViewBundleLocation.takeRetainedValue() as URL, name = info.mCocoaAUViewClass.takeRetainedValue() as String
+        guard let b = Bundle(url: url), b.load(), let k = b.classNamed(name) as? NSObject.Type else { return nil }
+        let f = k.init(), make = NSSelectorFromString("uiViewForAudioUnit:withSize:")          // AUCocoaUIBase, which not every plug-in declares
+        guard f.responds(to: make), let imp = f.method(for: make) else { return nil }
+        typealias Make = @convention(c) (NSObject, Selector, AudioUnit, NSSize) -> Unmanaged<NSView>?
+        guard let v = unsafeBitCast(imp, to: Make.self)(f, make, unit, .zero)?.takeUnretainedValue() else { return nil }
+        let c = NSViewController(); c.view = v; return c
+    }
+    /// the plugin's own view, a fresh one for each opening (PluginGuest.retire)
     func loadView(_ u: FXUnit) {
         guard u.vc == nil, !u.loading else { return }
         u.loading = true
-        u.au.requestViewController { vc in
+        let own = Self.factoryView(u.unit); u.fresh = own != nil
+        func ask(_ got: @escaping (NSViewController?) -> Void) { if let own { got(own) } else { u.au.requestViewController(completionHandler: got) } }
+        ask { vc in
             DispatchQueue.main.async {
                 guard !u.gone else { return }
                 let c: NSViewController = vc ?? NSHostingController(rootView: Text("\(u.name) has no window of its own.").foregroundStyle(K.dim).padding(30))
