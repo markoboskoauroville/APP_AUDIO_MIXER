@@ -61,7 +61,10 @@ extension Mixer {
         if uid.isEmpty { UserDefaults.standard.removeObject(forKey: "out." + s.id) } else { UserDefaults.standard.set(uid, forKey: "out." + s.id) }
         scan()
     }
-    func setDefaultOut(_ d: OutDev) { if Outs.setDefault(d) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.scan() } } }
+    func setDefaultOut(_ d: OutDev) {
+        if Bench.on { Bench.askedOut = d.name; return }          // v65: noted, never done
+        if Outs.setDefault(d) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.scan() } }
+    }
     func outName(_ uid: String) -> String { outs.first { $0.uid == uid }?.name ?? (uid.isEmpty ? "none" : "not connected") }
 }
 

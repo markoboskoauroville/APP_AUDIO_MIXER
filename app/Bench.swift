@@ -78,11 +78,18 @@ enum Bench {
 
     /// v64: what the next right-click menu does: nil = open it, "" = only be read, else the entry to choose
     private static var pick: String? = ""
-    static var menu: [String] = []
+    static var menu: [String] = [], menuMore: [String: [String]] = [:]
+    /// v65: the output MASTER's menu asked for
+    static var askedOut = ""
     static func took(_ m: NSMenu) -> Bool {
         menu = m.items.map { $0.isSeparatorItem ? "-" : $0.title }
+        let sub = m.items.first { $0.title == "Output" }?.submenu
+        menuMore = ["off": m.items.filter { !$0.isSeparatorItem && !$0.isEnabled }.map(\.title),
+                    "output": sub?.items.map { $0.isSeparatorItem ? "-" : ($0.state == .on ? "* " : "") + $0.title } ?? []]
         guard let t = pick else { return false }
-        if let k = m.items.firstIndex(where: { $0.title == t && !$0.isSeparatorItem }) { m.performActionForItem(at: k) }
+        if t.hasPrefix("Output/"), let sub {                       // v65: "Output/<device>"
+            if let k = sub.items.firstIndex(where: { $0.title == t.dropFirst(7) }) { sub.performActionForItem(at: k) }
+        } else if let k = m.items.firstIndex(where: { $0.title == t && !$0.isSeparatorItem }) { m.performActionForItem(at: k) }
         return true
     }
     private static func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ n: Int) {
@@ -115,8 +122,13 @@ enum Bench {
             if let t = b["sidechain"] as? String, let sub, let k = sub.items.firstIndex(where: { $0.title == t }) { sub.performActionForItem(at: k) }
             return ["ok": true, "items": mn.items.map(\.title), "sidechain": sub?.items.filter { !$0.isSeparatorItem }.map { ($0.state == .on ? "* " : "") + $0.title } ?? []]
         case "/bench/right":                                       // v64: a right click at x, y; pick = an entry, open = really open the menu
-            pick = b["open"] as? Bool == true ? nil : (b["pick"] as? String ?? ""); menu = []
+            pick = b["open"] as? Bool == true ? nil : (b["pick"] as? String ?? ""); menu = []; menuMore = [:]
             event(.rightMouseDown, p, w, 1); event(.rightMouseUp, p, w, 1); return ["ok": true]
+        case "/bench/master":                                      // v65: MASTER's stand-in: {settable?, can_mute?}
+            let ms = Master.shared
+            if let on = b["settable"] as? Bool { ms.settable = on }
+            if let on = b["can_mute"] as? Bool { ms.canMute = on }
+            return ["ok": true, "asked_output": askedOut]
         case "/bench/look":
             look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); Mixer.shared.scan()
             return ["ok": true]

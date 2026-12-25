@@ -24,6 +24,8 @@ final class FXUnit: ObservableObject, Identifiable {
     var vc: NSViewController?
     @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
+    @Published var rackOff = false                // v65: its strip's whole rack is bypassed (Strip.rackOff)
+    var silent: Bool { bypass || rackOff }        // what is heard and drawn; `bypass` alone is its own switch, the one that is saved
     @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
     @Published var presetNames: [String] = []
     @Published var open = false                   // v50: its interface is shown under its stripe; remembered with the rack
@@ -64,7 +66,7 @@ extension Mixer {
                 let u = FXUnit(desc: desc, name: name, av: av)
                 if let st = state { u.au.fullState = st }
                 if let k = key { u.keyFrom = k.0; u.keyName = k.1 }
-                u.bypass = bypass; Self.setBypass(u); u.input.wet = u.input.want; u.open = open || save        // v50: a new plugin opens by itself
+                u.bypass = bypass; u.rackOff = s.rackOff; Self.setBypass(u); u.input.wet = u.input.want; u.open = open || save        // v50: a new plugin opens by itself
                 s.fx.append(u); self.prepare(s)
                 self.loadPresetNames(u)
                 if !preset.isEmpty, u.presetNames.contains(preset) { u.preset = preset; self.watch(u, after: 0.5, trusted: trusted) }
@@ -97,6 +99,7 @@ extension Mixer {
     @discardableResult func undoRemove(_ s: Strip) -> Bool {
         guard let r = s.removed.popLast() else { return false }
         if r.unit.inited { AudioUnitReset(r.unit.unit, kAudioUnitScope_Global, 0) }      // no old echo left in it
+        r.unit.rackOff = s.rackOff; Self.setBypass(r.unit)                               // v65: the rack may have been switched meanwhile
         s.fx = Put.back(r.unit, at: r.index, in: s.fx)
         prepare(s); saveRack(s); RackHost.shared.show(r.unit); RackHost.shared.refresh()
         return true
@@ -107,7 +110,16 @@ extension Mixer {
         if AudioUnitGetProperty(u.unit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &t, &z) == noErr, t > 0 {
             u.input.late = min(FXInput.ring - 2 * FXChain.cap, Int((t * max(u.rate, 1)).rounded()))
         } else { u.input.late = 0 }
-        u.input.want = u.bypass ? 0 : 1
+        u.input.want = u.silent ? 0 : 1
+    }
+    /// v65: the ids of the strips whose whole rack is bypassed, MASTER's too; kept in the settings file
+    static var racksOff: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "rackOff") ?? []) }
+    /// the whole rack of a strip out of the sound, or back in: the menu and POST /rack. The plugins keep running and keep their own bypass.
+    func setRackOff(_ s: Strip, _ on: Bool) {
+        s.rackOff = on
+        var ids = Self.racksOff; if on { ids.insert(s.id) } else { ids.remove(s.id) }
+        UserDefaults.standard.set(ids.sorted(), forKey: "rackOff")
+        for u in s.fx { u.rackOff = on; Self.setBypass(u) }
     }
 
     /// (re)builds what the audio thread runs for this strip. v50: a plugin that already runs at the rack's rate is left running,
@@ -277,7 +289,7 @@ struct FXSlot: View {
                 if !u.keyFrom.isEmpty { Image(systemName: "arrow.down.right").font(.system(size: 7, weight: .black)).foregroundStyle(ink) }      // v56: a sidechain source is set
                 Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass, from: u.keyFrom.isEmpty ? "" : u.keyName))
+                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.silent, from: u.keyFrom.isEmpty ? "" : u.keyName))
             end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
         }
         .slotFrame(FXSlot.colour(p.fill))
@@ -295,8 +307,8 @@ struct FXSlot: View {
         return SlotInk.over(parts(m.tint(s === m.masterRack ? Master.id : s.id)), parts(SkinStore.shared.skin.panelBottom), 0.75)
     }
     static func paint(_ s: Strip, _ u: FXUnit) -> Paint {
-        let fill = u.bypass ? [0.27, 0.27, 0.27] : fill(s)
-        let ink = u.bypass ? [0.72, 0.72, 0.72] : SlotInk.on(fill)
+        let fill = u.silent ? [0.27, 0.27, 0.27] : fill(s)
+        let ink = u.silent ? [0.72, 0.72, 0.72] : SlotInk.on(fill)
         guard u.floating else { return Paint(fill: fill, ink: ink, windowFill: fill, windowInk: ink) }
         let lit = parts(K.accent)
         return Paint(fill: fill, ink: ink, windowFill: lit, windowInk: SlotInk.on(lit))

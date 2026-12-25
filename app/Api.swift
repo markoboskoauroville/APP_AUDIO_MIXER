@@ -97,7 +97,7 @@ final class Api {
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "hidden": m.hidden.contains(s.id), "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
                 "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any]).merging($0.keyJson) { a, _ in a } },
-                "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),
+                "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id), "rack_bypass": s.rackOff,
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
                 "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_skip": s.dsp.inSkip, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
@@ -124,7 +124,7 @@ final class Api {
         }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop)],   // v61
-                "front": StripMenu.drawn(), "menu": Bench.menu,                       // v64
+                "front": StripMenu.drawn(), "menu": Bench.menu, "menu_more": Bench.menuMore,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
                 "window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
                 "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards, "windows": PluginWindows.shared.json, "chooser": ChooserModel.live?.json ?? [:] as [String: Any],
@@ -152,6 +152,7 @@ final class Api {
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
                          "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "POST /rack": "{app: name, id or master, bypass: bool}  the whole rack of a strip out of the sound or back in; every plug-in keeps its own bypass (v65)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the open plug-in chooser: typed, rows, marked (v58), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
                          "GET /processing": "what else is processing the sound right now",
                          "POST /processing/window": "open the list of other audio processing, to pick what to close (the button under the gear)",
@@ -330,6 +331,11 @@ final class Api {
             }
             if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
             return json(["ok": true, "app": strip(s)])
+        case ("POST", "/rack"):
+            guard let q = r.body["app"] as? String, let s = (q.lowercased() == Master.id ? m.masterRack : m.find(q)) else { return fail("no such app; GET /apps lists them", 404) }
+            guard let on = r.body["bypass"] as? Bool else { return fail("bypass: true or false") }
+            m.setRackOff(s, on)
+            return json(["ok": true, "app": s.id, "rack_bypass": s.rackOff])
         case ("GET", "/ui"): return json(uiState())
         case ("POST", "/ui"):
             if let w = r.body["mixer_width"] as? NSNumber { SplitStore.shared.set(max(1, CGFloat(w.doubleValue)), keep: true) }

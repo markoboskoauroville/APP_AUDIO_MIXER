@@ -42,7 +42,7 @@ struct Stripe: View {
                 StripeIcon(symbol: "power", tint: u.bypass ? K.dim : .green, size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
                 Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
                     Text("\(i.n)").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.dim)
-                    Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.bypass ? K.dim : K.ink).lineLimit(1).truncationMode(.tail)
+                    Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.silent ? K.dim : K.ink).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()) }.buttonStyle(.plain).help(u.open ? "Close \(u.short)" : "Open \(u.short)")
                 if !i.compact { SnapControls(u: u).frame(width: 190) }
@@ -81,7 +81,7 @@ final class RackCard: NSView {
         wait.font = .systemFont(ofSize: 12); wait.textColor = .secondaryLabelColor
         addSubview(stripe); addSubview(pane); room.addSubview(wait)
         autoresizesSubviews = false
-        grey = u.$bypass.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.needsDisplay = true }
+        grey = u.$bypass.merge(with: u.$rackOff).dropFirst(2).receive(on: DispatchQueue.main).sink { [weak self] _ in self?.needsDisplay = true }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { drop() }
@@ -128,10 +128,10 @@ final class RackCard: NSView {
         NSColor(K.strip).setFill(); path.fill()
         if u.open {                                        // the open one's stripe in the accent, its interface hanging from it
             NSGraphicsContext.saveGraphicsState(); path.addClip()
-            NSColor(u.bypass ? Color(white: 0.5) : K.accent).withAlphaComponent(0.26).setFill(); NSRect(x: 0, y: 0, width: bounds.width, height: spot.stripe).fill(using: .sourceOver)
+            NSColor(u.silent ? Color(white: 0.5) : K.accent).withAlphaComponent(0.26).setFill(); NSRect(x: 0, y: 0, width: bounds.width, height: spot.stripe).fill(using: .sourceOver)
             NSGraphicsContext.restoreGraphicsState()
         }
-        (u.open && !u.bypass ? NSColor(K.accent).withAlphaComponent(0.55) : NSColor.white.withAlphaComponent(0.12)).setStroke()
+        (u.open && !u.silent ? NSColor(K.accent).withAlphaComponent(0.55) : NSColor.white.withAlphaComponent(0.12)).setStroke()
         path.lineWidth = 1; path.stroke()
     }
 }

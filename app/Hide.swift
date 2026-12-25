@@ -71,14 +71,19 @@ enum StripMenu {
         let marks = views(MarkView.self, in: w).filter { has($0, p) }.compactMap(\.mark)
         guard marks.contains(where: { $0.part == .mixer }), !views(RightClickView.self, in: w).contains(where: { has($0, p) }) else { return nil }
         let m = Mixer.shared, menu = NSMenu()
-        if let s = marks.first(where: { $0.part == .strip && $0.id != Master.id }) {
-            let on = m.hidden.contains(s.id)
-            menu.addItem(KeyMenuItem("\(on ? "Unhide" : "Hide") \"\(s.name)\"", on: false) { m.setHidden(s.id, !on) })
+        menu.autoenablesItems = false
+        if let k = marks.first(where: { $0.part == .strip }) {
+            let own = k.id == Master.id ? master() : m.strips.first { $0.id == k.id }.map(strip) ?? []
+            // the picker belongs to the name; it opens from anywhere on the strip
+            let colour = views(MarkView.self, in: w).compactMap(\.mark).first { $0.part == .name && $0.id == k.id }?.colour
+            for i in own {
+                if i.title == output, let colour { menu.addItem(KeyMenuItem("Colour…", on: false, colour)) }
+                menu.addItem(i)
+            }
             menu.addItem(.separator())
         }
-        // what a right click did here before v64
+        // what a right click did here before v64: a plug-in's own entries
         var own: [NSMenuItem] = []
-        if let c = marks.first(where: { $0.part == .name })?.colour { own.append(KeyMenuItem("Colour…", on: false, c)) }
         if let chip = views(ChipMouseView.self, in: w).first(where: { has($0, p) }), let k = chip.makeMenu() {
             let items = k.items; k.removeAllItems(); own += items
         }
@@ -86,6 +91,39 @@ enum StripMenu {
         menu.addItem(KeyMenuItem(m.showHidden ? "Hide hidden strips" : "Show hidden strips", on: false) { m.setShowHidden(!m.showHidden) })
         menu.addItem(KeyMenuItem("Settings…", on: false) { NotificationCenter.default.post(name: .openGear, object: nil) })
         return menu
+    }
+
+    // v65 (Marko, 25.12.2026: "I want everything you said"): each entry calls what the strip's own control or the API calls
+    private static let output = "Output"
+    private static func strip(_ s: Strip) -> [NSMenuItem] {
+        let m = Mixer.shared, on = m.hidden.contains(s.id), def = "Default (\(m.outName(m.defaultOut)))"
+        var outs: [NSMenuItem] = [KeyMenuItem(def, on: s.outUID.isEmpty) { m.setOut(s, uid: "") }, .separator()]
+        outs += m.outs.map { d in KeyMenuItem(d.name, on: d.uid == s.outUID) { m.setOut(s, uid: d.uid) } }
+        if !s.outUID.isEmpty, !m.outs.contains(where: { $0.uid == s.outUID }) {       // its own device is unplugged
+            let gone = NSMenuItem(title: "not connected", action: nil, keyEquivalent: ""); gone.state = .on; gone.isEnabled = false; outs.append(gone)
+        }
+        return [KeyMenuItem("\(on ? "Unhide" : "Hide") \"\(s.name)\"", on: false) { m.setHidden(s.id, !on) },
+                KeyMenuItem(s.mute ? "Unmute" : "Mute", on: false) { m.set(s, mute: !s.mute) },
+                KeyMenuItem("Reset fader to 0 dB", on: false) { m.stopGlide(s); m.set(s, db: 0) },
+                rack(s), sub(outs)]
+    }
+    /// MASTER cannot be hidden; mute and level only when the Mac's output has them; its output is the Mac's
+    private static func master() -> [NSMenuItem] {
+        let m = Mixer.shared, ms = Master.shared
+        var l: [NSMenuItem] = []
+        if ms.canMute { l.append(KeyMenuItem(ms.mute ? "Unmute" : "Mute", on: false) { ms.set(mute: !ms.mute) }) }
+        if ms.settable { l.append(KeyMenuItem("Reset fader to 0 dB", on: false) { ms.set(db: 0) }) }
+        return l + [rack(m.masterRack), sub(m.outs.map { d in KeyMenuItem(d.name, on: d.uid == m.defaultOut) { m.setDefaultOut(d) } })]
+    }
+    private static func rack(_ s: Strip) -> NSMenuItem {
+        let i = KeyMenuItem(s.rackOff ? "Enable rack" : "Bypass rack", on: false) { Mixer.shared.setRackOff(s, !s.rackOff) }
+        i.isEnabled = s.rackOff || !s.fx.isEmpty
+        return i
+    }
+    private static func sub(_ l: [NSMenuItem]) -> NSMenuItem {
+        let i = NSMenuItem(title: output, action: nil, keyEquivalent: ""), n = NSMenu()
+        n.autoenablesItems = false; l.forEach(n.addItem); i.submenu = n
+        return i
     }
 
     /// the strips as they lie in the window, for GET /ui; x, y from the top left

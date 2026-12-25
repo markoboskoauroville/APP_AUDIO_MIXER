@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 64
+let VERSION = 65
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -237,7 +237,7 @@ struct StripView: View {
             }.buttonStyle(.plain).pressHover()
                 .background(Mark(part: .name, id: s.id, colour: { picking = true }))
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
-                .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: hide it, its colour." : "\(s.name): click to switch the channel off. Right-click: hide it, its colour.") : s.problem)
+                .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its menu." : "\(s.name): click to switch the channel off. Right-click: its menu.") : s.problem)
         }
         .padding(.vertical, 10).noted(s.id, "strip").coordinateSpace(name: "strip").frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(s.problem) } }
@@ -469,7 +469,7 @@ struct MasterStrip: View {
             }.buttonStyle(.plain).pressHover().disabled(!ms.canMute)
                 .background(Mark(part: .name, id: Master.id, colour: { picking = true }))
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
-                .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
+                .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its menu." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its menu.")
         }
         .padding(.vertical, 10).noted(Master.id, "strip").coordinateSpace(name: "strip").frame(width: 112)
         .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))

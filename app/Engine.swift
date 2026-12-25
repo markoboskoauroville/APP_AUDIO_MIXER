@@ -85,10 +85,12 @@ final class Strip: ObservableObject, Identifiable {
     var builtFor: [AudioObjectID] = [], builtOut = ""
     var lastSound = Date.distantPast
     @Published var outUID: String           // "" = the Mac's default output; else the UID of the strip's own device (v16)
+    @Published var rackOff: Bool            // v65: the whole rack bypassed (Mixer.setRackOff); every plugin keeps its own bypass
     @Published var colour: [Int]?           // v21: the colour Marko chose (0-127 each, the E16's numbers); nil = the app's default
     init(id: String, name: String, icon: NSImage?, db: Float) {
         self.id = id; self.name = name; self.icon = icon; self.db = db; self.live = Live(db)
         self.outUID = UserDefaults.standard.string(forKey: "out." + id) ?? ""
+        self.rackOff = Mixer.racksOff.contains(id)
         self.colour = UserDefaults.standard.array(forKey: "colour." + id) as? [Int]
     }
 }

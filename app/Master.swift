@@ -181,6 +181,7 @@ final class Master: ObservableObject {
     /// one write of the Mac's volume (the glide calls this every frame). v26: the fader moves at once; the device gets the
     /// newest value on volQ (a slow USB device never holds up the screen, and values it had no time for are skipped).
     func write(vol v: Float) {
+        if Bench.on { vol = max(0, min(1, v)); return }          // v65: a stand-in, the Mac's volume is not the bench's
         guard settable, dev != kAudioObjectUnknown, sel != 0 else { return }
         let x = Float32(max(0, min(1, v)))
         if abs(Float(x) - vol) > 0.00001 { vol = Float(x) }
@@ -206,6 +207,7 @@ final class Master: ObservableObject {
         return AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &v) == noErr ? Float(v) : nil
     }
     func set(mute on: Bool) {
+        if Bench.on { if canMute { mute = on }; return }
         guard canMute, dev != kAudioObjectUnknown else { return }
         var a = Master.addr(kAudioDevicePropertyMute); var v = UInt32(on ? 1 : 0)
         if AudioObjectSetPropertyData(dev, &a, 0, nil, UInt32(MemoryLayout<UInt32>.size), &v) == noErr { mute = on }
