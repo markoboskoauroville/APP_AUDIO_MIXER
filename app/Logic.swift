@@ -159,7 +159,7 @@ enum Split {
     static let minFader: CGFloat = 120          // v60: the marks 6 dB apart still stand 10 pt from each other, so their figures do not touch
     static let stripRest: CGFloat = 220         // all of MASTER's strip but its rack and its fader (an app's is lower), with its margins
     /// v60: how high the strips are: the window's height, but never so low that the longest rack (its rows: slots, the empty one,
-    /// UNDO, + FX) leaves a fader under minFader; then the area scrolls
+    /// UNDO, the In row) leaves a fader under minFader; then the area scrolls
     static func high(view: CGFloat, rows: Int, over: Bool) -> CGFloat {
         max(view, stripRest + (over ? bar + 4 : 0) + CGFloat(rows) * (slot + slotGap) - slotGap + minFader)
     }

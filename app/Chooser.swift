@@ -1,4 +1,4 @@
-// Chooser.swift (v58): the one place where a plug-in is chosen, opened by "+ FX" in a strip (MASTER too) and by the big + of the
+// Chooser.swift (v58): the one place where a plug-in is chosen, opened by the empty slot of a strip (MASTER too) and by the big + of the
 // plugin side. Marko, 24.12.2026: "when I am also choosing the plugin, there should be a search box and then I just type the name.
 // And then I get the list of plugins which match that pattern of characters."
 // The cursor is in the box at once. Every character narrows the list (PluginSearch.match, app/Logic.swift), the arrows move the

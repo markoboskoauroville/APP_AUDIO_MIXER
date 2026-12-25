@@ -27,7 +27,7 @@ eq(Order.moved([1, 2, 3], from: 2, by: 1), nil, "last cannot go down")
 eq(Order.moved([1, 2, 3], from: 0, by: -1), nil, "first cannot go up")
 
 eq(Split.high(view: 900, rows: 8, over: false), 900, "v60: a window with room: the strips take its height")
-eq(Split.high(view: 300, rows: 8, over: false), 220 + 158 + 120, "v60: a low one: six units, the empty slot, + FX and the least fader")
+eq(Split.high(view: 300, rows: 8, over: false), 220 + 158 + 120, "v60: a low one: six units, the empty slot, the In row and the least fader")
 eq(Split.high(view: 300, rows: 8, over: true) - Split.high(view: 300, rows: 8, over: false), Split.bar + 4, "v60: and the lane of the scroller")
 eq(Split.mixer(wish: 700, window: 1480), 700, "his width")
 eq(Split.mixer(wish: 1400, window: 1480), 1480 - 11 - 340, "the plugin side keeps its minimum")

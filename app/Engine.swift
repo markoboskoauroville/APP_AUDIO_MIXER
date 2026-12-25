@@ -99,7 +99,7 @@ final class Strip: ObservableObject, Identifiable {
 final class Mixer: ObservableObject {
     static let shared = Mixer()
     @Published var strips: [Strip] = [] { didSet { countRows() } }
-    @Published private(set) var rackRows = 2             // v60: the rows of the longest rack: its slots, the empty one, UNDO, + FX
+    @Published private(set) var rackRows = 2             // v60: the rows of the longest rack: its slots, the empty one, UNDO, the In row
     /// v64: the strips Marko hid, by id, and whether the window draws them all the same (Hide.swift)
     @Published var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden") ?? [])
     @Published var showHidden = false

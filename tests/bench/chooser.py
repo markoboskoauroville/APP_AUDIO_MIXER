@@ -14,7 +14,7 @@ def write(t):
     for c in t: key((c, 49 if c == ' ' else 0))
 def rack(app): return strip()['fx'] if app == APP else call('/status')['master']['rack']['fx']
 def clear(app):
-    """an empty rack, and the UNDO button gone too: it stands for 8 s right where + FX is looked for, and a click on it brings the plug-in back"""
+    """an empty rack, and the UNDO button gone too: it stands for 8 s between the slots and the In button, and a click on it brings the plug-in back"""
     had = bool(rack(app))
     while rack(app): fx('remove', app=app, index=0)
     if had: time.sleep(8.5)
@@ -23,10 +23,10 @@ def want(t):
     return [e['name'] for e in call('/effects')['effects'] if all(w in e['name'].lower() or w in e['maker'].lower() for w in t.lower().split())]
 
 def plus(app, x0, x1):
-    """+ FX of a strip: it stands right under the slot of the one plug-in in the rack (found by the slot's own mouse area)"""
+    """the empty slot of a strip: it stands right over the slot of the one plug-in in the rack (found by the slot's own mouse area)"""
     x = (x0 + x1) // 2
     def slot(): return next((y for y in range(180, 330, 3) if any(ANCHOR in t for t in call('/bench/menu', {'x': x, 'y': y}).get('items') or [])), None)
-    for d in (26, 29, 23, 26):
+    for d in (-11, -14, -8, -11):
         until(lambda: (lambda a: time.sleep(0.3) or (a is not None and a == slot()))(slot()), 5)      # the strip has come to rest (the runner lays it out late)
         y = slot()
         if y is None: continue
@@ -40,7 +40,7 @@ def strips(shot):
     for name, app, x0, x1 in (('strip', APP, 140, 262), ('MASTER', 'master', 8, 124)):
         clear(app); fx(app=app, add=ANCHOR); until(lambda: len(rack(app)) == 1)
         at = plus(app, x0, x1)
-        check(at is not None, f'{name}: a click on + FX opens the chooser', box())
+        check(at is not None, f'{name}: a click on the empty slot opens the chooser', box())
         if not at: continue
         time.sleep(0.6); whole = box()['rows']; n = len(call('/effects')['effects'])
         check(len(whole) in (n, n + 1) and box()['marked'] == '', f'{name}: an empty box shows every plug-in, none marked', (len(whole), n))

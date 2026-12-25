@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""v67 (AB1): one button, In, at the foot of every rack (MASTER too) takes the whole chain out and in. On the bench (tools/bench.py), its
+strips carry a 440 Hz sine; the high pass takes it away, so the meter says whether the chain is in. Clicks are real events in the app's own queue.
+  test_inout.py <AAM.app> [picture folder]      exit 0 = green.  v66 is red."""
+import os, sys, time, shutil, tempfile, subprocess
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools'))
+import bench
+from bench import call
+A, B = 'Google Chrome', 'djay Pro'
+IDS = {A: 'bench.0', B: 'bench.1', 'MASTER': 'master'}
+OFF, ON = 'Bypass rack', 'Enable rack'
+GREEN, WHITE = [0x33, 0xD1, 0x7A], [255, 255, 255]
+DRY = (60 - 20) / 60                   # the bench's sine has the peak 0.1 = -20 dB; the meter goes from -60 dB (0) to 0 dB (1)
+fails = []
+def check(ok, what, seen=''):
+    print(('ok    ' if ok else 'FAIL  ') + what + ('' if ok else f'  {seen}'), flush=True)
+    if not ok: fails.append(what)
+def until(f, s=5):
+    t = time.time()
+    while time.time() - t < s:
+        if f(): return True
+        time.sleep(0.1)
+    return bool(f())
+def rack(n): return call('/status')['master']['rack'] if n == 'MASTER' else next(a for a in call('/apps')['apps'] if a['name'] == n)
+def off(n): r = rack(n); return r['bypass'] if n == 'MASTER' else r['rack_bypass']
+def own(n): return [f['bypass'] for f in rack(n)['fx']]
+def level(n):
+    """the meter of a strip; MASTER's own rack carries no sound on the bench, so there the units are asked (drawn grey)"""
+    time.sleep(0.9); return max(max(rack(n)['meter']) for _ in range(8))
+def slots(n): return [s['fill'] for s in call('/ui')['slots'] if s['app'] == n]
+def drawn(n): return next(r for r in call('/ui')['racks'] if r['app'] == n)
+def lamp(n): return [round(255 * v) for v in (drawn(n).get('in') or {}).get('fill', [])]
+def buttons(): return call('/ui')['buttons']['front']
+def button(n): return [b for b in buttons() if b['id'] == 'rack-in.' + IDS[n]]
+def click(n):
+    b = button(n)
+    if b: call('/bench/click', {'x': b[0]['x'], 'y': b[0]['y']}); time.sleep(0.5)
+def menu(n, **k):
+    s = next(s for s in call('/ui')['front'] if s['name'] == n)
+    call('/bench/right', {'x': s['x'] + s['w'] / 2, 'y': s['y'] + s['h'] * 0.6, **k}); time.sleep(0.4); u = call('/ui'); return u['menu'], u['menu_more'].get('off', [])
+def same(n, out, how):
+    """state, lamp and menu entry say the same"""
+    m = menu(n)[0]
+    check(off(n) is out and lamp(n) == (WHITE if out else GREEN) and (ON if out else OFF) in m and (OFF if out else ON) not in m,
+          f'{n}, {how}: chain {"out, white" if out else "in, green"}, the menu says {ON if out else OFF}', (off(n), lamp(n), m))
+
+def main(shots):
+    call('/ui', {'drawer': False}); call('/bench/size', {'w': 900, 'h': 700}); time.sleep(1)
+    for n in (A, B, 'MASTER'):
+        b = button(n); check(len(b) == 1 and b[0]['title'] == 'In', f'{n}: one button In is drawn', b)
+        r = drawn(n); i, a = r.get('in') or {}, r.get('arrow') or {}
+        check(a.get('points') == 'up' and a.get('w', 0) > 0, f'{n}: the arrow up is drawn', a)
+        check(bool(i) and bool(a) and i['x'] + i['w'] <= a['x'] and abs(i['y'] + i['h'] / 2 - a['y'] - a['h'] / 2) < 1.5, f'{n}: beside In, in its row', (i, a))
+        check(bool(a) and r['slots'][0]['w'] - (a['x'] + a['w'] - i['x']) >= 40, f'{n}: 40 points free in the row for PRE/POST', (i, a, r['slots'][0]))
+        check(bool(i) and i['y'] > r['slots'][0]['y'], f'{n}: under the slots', (i, r['slots'][0]))
+    check(not [b for b in buttons() if b['id'] == 'strip-plugin-add' or b['title'] in ('+ FX', 'Add a plug-in')], '+ FX is gone')
+
+    # an empty rack: the button is there and does nothing, as the menu entry
+    click(B); check(off(B) is False and lamp(B) == GREEN and OFF in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (off(B), menu(B)))
+
+    # the empty slot still adds
+    e = [b for b in buttons() if b['id'] == 'strip-empty-slot']; e.sort(key=lambda b: b['x'])
+    check(len(e) == 3, 'every rack has its empty slot', e); n0 = len(rack(A)['fx'])
+    x = next(s for s in call('/ui')['front'] if s['name'] == A); s = next(b for b in e if x['x'] < b['x'] < x['x'] + x['w'])
+    call('/bench/click', {'x': s['x'], 'y': s['y']}); check(until(lambda: call('/ui').get('chooser')), 'a click on it opens the chooser'); time.sleep(0.6)
+    for c in 'hip': call('/bench/key', {'win': 'pop', 'chars': c, 'code': 0}); time.sleep(0.15)
+    call('/bench/key', {'win': 'pop', 'chars': '\r', 'code': 36})
+    check(until(lambda: len(rack(A)['fx']) == n0 + 1), 'and Enter adds the plug-in', rack(A)['fx'])
+    call('/fx', {'app': A, 'index': 0, 'do': 'close'})
+    call('/fx', {'app': A, 'add': 'AULowpass'}); until(lambda: len(own(A)) == 2)
+    for k, u in enumerate(('AUHipass', 'AULowpass')): call('/fx', {'app': 'master', 'add': u}); until(lambda: len(own('MASTER')) == k + 1)
+    for a in (A, 'master'): call('/fx', {'app': a, 'index': 1, 'do': 'bypass'})
+    time.sleep(1); wet, lit = level(A), {n: slots(n) for n in (A, 'MASTER')}
+    if shots: bench.shot(shots + '/in.png')
+
+    # three ways, one state
+    ways = {'a click': lambda n, out: click(n), 'POST /rack': lambda n, out: call('/rack', {'app': IDS[n], 'bypass': out}), 'the menu': lambda n, out: menu(n, pick=ON if not out else OFF)}
+    for n, other in ((A, 'MASTER'), ('MASTER', A)):
+        same(n, False, 'at the start')
+        for how, do in ways.items():
+            for out in (True, False):
+                do(n, out); time.sleep(0.3); same(n, out, how)
+                if n == A: v = level(A); check(abs(v - (DRY if out else wet)) < 0.005, f'{A}, {how}: the meter {"shows the sine as it came in, -20 dB" if out else "is the processed one again"}', (wet, v))
+                check(own(n) == [False, True], f'{n}, {how}: the plug-ins keep their own bypass', own(n))
+                f = slots(n); check(f[0] == f[1] != lit[n][0] if out else f == lit[n], f'{n}, {how}: the slots {"are grey" if out else "as before"}', f)
+                check(off(other) is False and off(B) is False, f'{n}, {how}: no other rack moves')
+                if shots and how == 'a click' and out and n == 'MASTER': click(A); bench.shot(shots + '/out.png'); click(A)
+    # out by one way, in by another
+    click(A); menu(A, pick=ON); same(A, False, 'out by the click, in by the menu'); call('/rack', {'app': IDS[A], 'bypass': True}); time.sleep(0.3); click(A); same(A, False, 'out by the API, in by the click')
+    # emptied while out: the button brings it back in
+    click(A)
+    while rack(A)['fx']: call('/fx', {'app': A, 'index': 0, 'do': 'remove'}); time.sleep(0.2)
+    same(A, True, 'emptied while out'); click(A); same(A, False, 'then a click')
+
+if __name__ == '__main__':
+    d = tempfile.mkdtemp(); shots = sys.argv[2] if len(sys.argv) > 2 else None
+    if shots: os.makedirs(shots, exist_ok=True)
+    try:
+        bench.prepare(sys.argv[1], d); subprocess.run(['defaults', 'write', bench.ID, 'benchStrips', '-int', '2'])
+        bench.start(d); time.sleep(1); main(shots)
+    except Exception as e: check(False, 'the test ran to its end', repr(e))
+    finally: bench.stop(); shutil.rmtree(d, ignore_errors=True)
+    print('GREEN' if not fails else f'RED: {len(fails)} failed'); sys.exit(1 if fails else 0)

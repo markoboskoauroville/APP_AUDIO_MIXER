@@ -210,7 +210,12 @@ enum RackSizes {
         let slots = a.filter { $0.key.hasPrefix("slot.") }.sorted { $0.value.minY > $1.value.minY }.map { k, r -> [String: Any] in
             ["empty": k == "slot.empty", "name": s.fx.first { "slot." + $0.id.uuidString == k }?.short ?? "", "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)]
         }
-        return ["app": s.name, "strip": h("strip"), "fader": h("fader"), "meter": h("meter"), "slots": slots]
+        func part(_ k: String, _ more: [String: Any]) -> [String: Any] {            // v67: the row under the slots; empty = not drawn
+            guard let r = a[k] else { return [:] }
+            return ["x": Double(r.minX), "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)].merging(more) { x, _ in x }
+        }
+        return ["app": s.name, "strip": h("strip"), "fader": h("fader"), "meter": h("meter"), "slots": slots,
+                "in": part("in", ["on": !s.rackOff, "fill": RackFoot.fill(s), "works": RackFoot.works(s)]), "arrow": part("arrow", ["points": "up"])]
     }
 }
 extension View {
@@ -230,7 +235,6 @@ extension View {
 struct RackView: View {
     @ObservedObject var s: Strip
     let tint: Color
-    @State private var choosing = false
     var body: some View {
         VStack(spacing: 2) {
             EmptySlot(s: s).noted(s.id, "slot.empty")
@@ -241,14 +245,31 @@ struct RackView: View {
                         .frame(width: 70, height: 16).overlay(RoundedRectangle(cornerRadius: 3).stroke(K.accent.opacity(0.7), lineWidth: 1)).contentShape(Rectangle())
                 }.buttonStyle(.plain).pressHover().help("Put \(r.unit.short) back, with its settings")
             }
-            Button { choosing = true } label: {
-                Text("+ FX").font(.system(size: 9, weight: .bold)).frame(width: 70, height: 16).contentShape(Rectangle())
-            }.buttonStyle(.plain).pressHover().help("Add a plug-in").accessibilityLabel("Add a plug-in").accessibilityIdentifier("strip-plugin-add")
-            .popover(isPresented: $choosing, arrowEdge: .trailing) {         // v58: the shared chooser, with its search box
-                PluginChooser(strip: s, add: { Mixer.shared.addEffect(s, $0, window: true) }, close: { choosing = false })
-            }
-            .background(K.well, in: RoundedRectangle(cornerRadius: 3))
+            RackFoot(s: s)
         }
+    }
+}
+/// v67 (Marko, 25.12.2026: "the whole chain disable enable disable button like in DaVinci Resolve in/out button for the whole chain at
+/// once"): the row under the slots, nearest the fader. In: green = the chain is in, white = it is out; the action of the menu's Bypass
+/// rack and of POST /rack. The arrow: the signal runs from the bottom up. The rest of the row is free for PRE/POST.
+struct RackFoot: View {
+    @ObservedObject var s: Strip
+    static func fill(_ s: Strip) -> [Double] { s.rackOff ? [1, 1, 1] : [0x33 / 255.0, 0xD1 / 255.0, 0x7A / 255.0] }
+    /// an empty rack has nothing to take out (the menu entry is grey there too), but one emptied while out can be brought back in
+    static func works(_ s: Strip) -> Bool { s.rackOff || !s.fx.isEmpty }
+    var body: some View {
+        let fill = RackFoot.fill(s), works = RackFoot.works(s)
+        HStack(spacing: 3) {
+            Button { Mixer.shared.setRackOff(s, !s.rackOff) } label: {
+                Text("In").font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(SlotInk.on(fill))).frame(width: 30, height: Split.slot)
+                    .background(FXSlot.colour(fill), in: RoundedRectangle(cornerRadius: 3)).contentShape(Rectangle())
+            }.buttonStyle(.plain).pressHover().disabled(!works).opacity(works ? 1 : 0.4).noted(s.id, "in")
+                .help(!works ? "No plug-in in this rack" : s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass")
+                .accessibilityLabel("In").accessibilityValue(s.rackOff ? "out" : "in").accessibilityIdentifier("rack-in." + s.id)
+            Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 12, height: Split.slot).noted(s.id, "arrow")
+                .help("The signal runs from the bottom up").accessibilityLabel("The signal runs from the bottom up")
+            Spacer(minLength: 0)
+        }.frame(height: Split.slot).padding(.horizontal, 6)
     }
 }
 /// v60: the free place at the end of the chain: a slot like the others with a plus in its middle; a click opens the chooser
