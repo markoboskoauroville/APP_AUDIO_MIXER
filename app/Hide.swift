@@ -105,7 +105,7 @@ enum StripMenu {
         return [KeyMenuItem("\(on ? "Unhide" : "Hide") \"\(s.name)\"", on: false) { m.setHidden(s.id, !on) },
                 KeyMenuItem(s.mute ? "Unmute" : "Mute", on: false) { m.set(s, mute: !s.mute) },
                 KeyMenuItem("Reset fader to 0 dB", on: false) { m.stopGlide(s); m.set(s, db: 0) },
-                rack(s), sub(outs)]
+                rack(s), place(s), sub(outs)]
     }
     /// MASTER cannot be hidden; mute and level only when the Mac's output has them; its output is the Mac's
     private static func master() -> [NSMenuItem] {
@@ -113,11 +113,17 @@ enum StripMenu {
         var l: [NSMenuItem] = []
         if ms.canMute { l.append(KeyMenuItem(ms.mute ? "Unmute" : "Mute", on: false) { ms.set(mute: !ms.mute) }) }
         if ms.settable { l.append(KeyMenuItem("Reset fader to 0 dB", on: false) { ms.set(db: 0) }) }
-        return l + [rack(m.masterRack), sub(m.outs.map { d in KeyMenuItem(d.name, on: d.uid == m.defaultOut) { m.setDefaultOut(d) } })]
+        return l + [rack(m.masterRack), place(m.masterRack), sub(m.outs.map { d in KeyMenuItem(d.name, on: d.uid == m.defaultOut) { m.setDefaultOut(d) } })]
     }
     private static func rack(_ s: Strip) -> NSMenuItem {
         let i = KeyMenuItem(s.rackOff ? "Enable rack" : "Bypass rack", on: false) { Mixer.shared.setRackOff(s, !s.rackOff) }
         i.isEnabled = s.rackOff || !s.fx.isEmpty
+        return i
+    }
+    /// v68: the button PRE/POST; the entry names what it does
+    private static func place(_ s: Strip) -> NSMenuItem {
+        let i = KeyMenuItem(s.rackPost ? "Rack before the fader (PRE)" : "Rack after the fader (POST)", on: false) { Mixer.shared.setRackPost(s, !s.rackPost) }
+        i.isEnabled = s.rackPost || !s.fx.isEmpty
         return i
     }
     private static func sub(_ l: [NSMenuItem]) -> NSMenuItem {

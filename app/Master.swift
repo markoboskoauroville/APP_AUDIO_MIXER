@@ -20,6 +20,7 @@ final class Master: ObservableObject {
         didSet {
             if vol < 0.9999, boost != 0 { boost = 0; DispatchQueue.main.async { Mixer.shared.apply() } }   // below full volume there is no boost
             let d = dbValue(); if live.v != d { live.v = d }
+            MasterBus.shared.follow()                                     // v68
         }
     }
     /// v33 (Marko, 14.12.2026: "They should all be the same, and they should all go to +12"): MASTER is a dB fader like every strip.

@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import bench
 from bench import call
 A, B, ID = 'Google Chrome', 'djay Pro', 'bench.0'
-MUTE, UNMUTE, RESET, OFF, ON, COL, OUT = 'Mute', 'Unmute', 'Reset fader to 0 dB', 'Bypass rack', 'Enable rack', 'Colour…', 'Output'
+MUTE, UNMUTE, RESET, OFF, ON, POST, COL, OUT = 'Mute', 'Unmute', 'Reset fader to 0 dB', 'Bypass rack', 'Enable rack', 'Rack after the fader (POST)', 'Colour…', 'Output'
 GENERAL = ['-', 'Show hidden strips', 'Settings…']
 fails = []
 def check(ok, what, seen=''):
@@ -42,7 +42,7 @@ def main(d, shots):
         for k, n in enumerate(('AUHipass', 'AULowpass')): call('/fx', {'app': a, 'add': n}); until(lambda: len(rack(a)['fx']) == k + 1)
         call('/fx', {'app': a, 'index': 1, 'do': 'bypass'})
     time.sleep(0.5)
-    strip = lambda n, mute=MUTE, r=OFF: [f'Hide "{n}"', mute, RESET, r, COL, OUT]
+    strip = lambda n, mute=MUTE, r=OFF: [f'Hide "{n}"', mute, RESET, r, POST, COL, OUT]
     for part, where in ((0.03, 'icon'), (0.6, 'fader'), (0.95, 'name')):
         got, more = right(A, part); check(got == strip(A) + GENERAL, f'the menu on the strip, {where}', got)
     check(OFF in right(B)[1].get('off', []), 'an empty rack: Bypass rack is grey', right(B))
@@ -92,9 +92,9 @@ def main(d, shots):
 
     # MASTER
     call('/bench/master', {'settable': False, 'can_mute': False}); got, more = right('MASTER')
-    check(got == [OFF, COL, OUT] + GENERAL, 'MASTER on a device without volume and mute', got)
+    check(got == [OFF, POST, COL, OUT] + GENERAL, 'MASTER on a device without volume and mute', got)
     call('/bench/master', {'settable': True, 'can_mute': True}); got, more = right('MASTER')
-    check(got == [MUTE, RESET, OFF, COL, OUT] + GENERAL, 'MASTER with both', got)
+    check(got == [MUTE, RESET, OFF, POST, COL, OUT] + GENERAL, 'MASTER with both', got)
     check(more.get('output') == [('* ' if n == default() else '') + n for n in devs], "its outputs: the Mac's own ticked", more.get('output'))
     right('MASTER', pick=MUTE); check(master()['mute'] is True and right('MASTER')[0][0] == UNMUTE, 'MASTER muted'); right('MASTER', pick=UNMUTE); check(master()['mute'] is False, 'and back')
     call('/master', {'mute': True}); check(master()['mute'] is True, 'by the API'); call('/master', {'mute': False}); check(master()['mute'] is False, 'and back')

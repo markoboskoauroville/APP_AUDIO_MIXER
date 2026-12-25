@@ -469,4 +469,5 @@ eq(found("xyz"), [], "search: no match = empty")
 eq(PluginSearch.nothing, "nothing matches", "search: the line for an empty answer")
 
 sidechainTests()          // v56: tests/logic/Sidechain.swift
+placeTests()              // v68: tests/logic/PlaceTests.swift
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)

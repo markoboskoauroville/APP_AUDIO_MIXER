@@ -97,11 +97,11 @@ final class Api {
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "hidden": m.hidden.contains(s.id), "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
                 "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any]).merging($0.keyJson) { a, _ in a } },
-                "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id), "rack_bypass": s.rackOff,
+                "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id), "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre",
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
                 "debug": ["tap": Int(s.tapID), "device": Int(s.aggID), "calls": s.dsp.calls, "in_bufs": s.dsp.inBufs, "in_skip": s.dsp.inSkip, "in_bytes": s.dsp.inBytes, "out_bufs": s.dsp.outBufs, "out_bytes": s.dsp.outBytes, "raw_peak": Double(s.dsp.rawPeak), "gain": Double(s.dsp.cur), "objects": s.objects.map { Int($0) }, "out": s.builtOut] as [String: Any],
-                "rack": ["rate": Int(s.rackRate), "strip_rate": Int(s.rate), "converts": s.dsp.chain?.converts ?? false, "short_blocks": s.dsp.chain?.shortBlocks ?? 0, "ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
+                "rack": ["rate": Int(s.rackRate), "strip_rate": Int(s.rate), "converts": s.dsp.chain?.converts ?? false, "short_blocks": s.dsp.chain?.shortBlocks ?? 0, "ok": s.dsp.chain?.ok ?? 0, "bad": s.dsp.chain?.bad ?? 0, "last_error": Int(s.dsp.chain?.lastErr ?? 0), "peak_in": Double(s.dsp.place.seen), "peak_out": Double(s.dsp.chain?.peakOut ?? 0)] as [String: Any]]
     }
     private func e16Summary() -> [String: Any] {
         let e = E16Link.shared
@@ -152,7 +152,7 @@ final class Api {
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
                          "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
-                         "POST /rack": "{app: name, id or master, bypass: bool}  the whole rack of a strip out of the sound or back in; every plug-in keeps its own bypass (v65)",
+                         "POST /rack": "{app: name, id or master, bypass?: bool, fader?: pre | post}  bypass: the whole rack of a strip out of the sound or back in, every plug-in keeps its own bypass (v65); fader: the whole rack before or after the strip's fader (v68)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the In button (on, fill, works) and the arrow under the slots (v67), the open plug-in chooser: typed, rows, marked (v58), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
                          "GET /processing": "what else is processing the sound right now",
                          "POST /processing/window": "open the list of other audio processing, to pick what to close (the button under the gear)",
@@ -333,9 +333,11 @@ final class Api {
             return json(["ok": true, "app": strip(s)])
         case ("POST", "/rack"):
             guard let q = r.body["app"] as? String, let s = (q.lowercased() == Master.id ? m.masterRack : m.find(q)) else { return fail("no such app; GET /apps lists them", 404) }
-            guard let on = r.body["bypass"] as? Bool else { return fail("bypass: true or false") }
-            m.setRackOff(s, on)
-            return json(["ok": true, "app": s.id, "rack_bypass": s.rackOff])
+            let on = r.body["bypass"] as? Bool, side = (r.body["fader"] as? String)?.lowercased()          // v68: fader
+            guard on != nil || side != nil, r.body["bypass"] == nil || on != nil, r.body["fader"] == nil || side == "pre" || side == "post" else { return fail("bypass: true or false; fader: pre or post") }
+            if let on { m.setRackOff(s, on) }
+            if let side { m.setRackPost(s, side == "post") }
+            return json(["ok": true, "app": s.id, "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre"])
         case ("GET", "/ui"): return json(uiState())
         case ("POST", "/ui"):
             if let w = r.body["mixer_width"] as? NSNumber { SplitStore.shared.set(max(1, CGFloat(w.doubleValue)), keep: true) }

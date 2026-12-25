@@ -51,7 +51,7 @@ def main(shots):
         r = drawn(n); i, a = r.get('in') or {}, r.get('arrow') or {}
         check(a.get('points') == 'up' and a.get('w', 0) > 0, f'{n}: the arrow up is drawn', a)
         check(bool(i) and bool(a) and i['x'] + i['w'] <= a['x'] and abs(i['y'] + i['h'] / 2 - a['y'] - a['h'] / 2) < 1.5, f'{n}: beside In, in its row', (i, a))
-        check(bool(a) and r['slots'][0]['w'] - (a['x'] + a['w'] - i['x']) >= 40, f'{n}: 40 points free in the row for PRE/POST', (i, a, r['slots'][0]))
+        check(bool(a) and a['x'] + a['w'] <= r['slots'][0]['w'] - 6, f'{n}: the row fits the strip (PRE/POST stands in it since v68)', (i, a, r['slots'][0]))
         check(bool(i) and i['y'] > r['slots'][0]['y'], f'{n}: under the slots', (i, r['slots'][0]))
     check(not [b for b in buttons() if b['id'] == 'strip-plugin-add' or b['title'] in ('+ FX', 'Add a plug-in')], '+ FX is gone')
 

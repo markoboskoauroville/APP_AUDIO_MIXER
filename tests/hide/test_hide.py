@@ -32,7 +32,7 @@ def main(d, shots):
     call('/bench/size', {'w': 900, 'h': 700}); time.sleep(1)
     check(sorted(names()) == sorted([A, B]), 'both strips are drawn', names())
     general = ['-', SHOW, SET]
-    more = ['Mute', 'Reset fader to 0 dB', 'Bypass rack', 'Colour…', 'Output']      # v65, tests/menu; on the bench MASTER has no mute and no level
+    more = ['Mute', 'Reset fader to 0 dB', 'Bypass rack', 'Rack after the fader (POST)', 'Colour…', 'Output']      # v65, tests/menu; on the bench MASTER has no mute and no level
     for part, where in ((0.03, 'icon'), (0.3, 'rack'), (0.6, 'fader')):
         got = right(*on(A, part)); check(got == [hide(A)] + more + general, f'the menu on the strip, {where}', got)
     x, y = on(A); got = right(x - 30, y); check(got == [hide(A)] + more + general, 'the menu on the strip, meter', got)
@@ -58,7 +58,7 @@ def main(d, shots):
     right(880, 650, pick=SHOW); f = drawn()
     check(f.get(A, {}).get('hidden') is True and f.get(B, {}).get('hidden') is False, 'Show: drawn, and marked hidden', f)
     check(call('/status').get('hidden', {}).get('shown') is True, '/status says they are shown', call('/status').get('hidden')); snap('front_shown')
-    got = right(*on(A)); check(got == [unhide(A), 'Mute', 'Reset fader to 0 dB', 'Bypass rack', 'Colour…', 'Output', '-', UNSHOW, SET], 'the menu on a hidden strip', got)
+    got = right(*on(A)); check(got == [unhide(A), 'Mute', 'Reset fader to 0 dB', 'Bypass rack', 'Rack after the fader (POST)', 'Colour…', 'Output', '-', UNSHOW, SET], 'the menu on a hidden strip', got)
     restart(d)
     check(names() == [B], 'the mixer starts with hidden strips not shown', names())
     call('/hidden', {'show': True}); time.sleep(0.6); check(A in names(), 'shown by the API', names())

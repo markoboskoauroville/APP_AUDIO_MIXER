@@ -66,6 +66,8 @@ final class MasterBus {
         sumR = .allocate(capacity: FXChain.cap); sumR.initialize(repeating: 0, count: FXChain.cap)
     }
 
+    /// v68: MASTER's fader (the Mac's volume) as its rack sees it when it stands after the fader; main thread, at every move
+    func follow() { rack.dsp.place.fader = Place.master(db: Master.shared.dbValue(), settable: Master.shared.settable) }
     /// at the start: MASTER's rack as it was, at the rate of the Mac's output
     func boot() {
         let r = DevRate.rate(uid: Mixer.defaultOutputUID()); if r > 0 { rack.rate = r }
@@ -92,6 +94,7 @@ final class MasterBus {
         guard d != kAudioObjectUnknown else { return }
         let r = DevRate.rate(d)
         if r > 0, abs(r - rack.rate) >= 0.5 { rack.rate = r; Mixer.shared.prepare(rack) }
+        follow(); rack.dsp.place.step = 1 / Float(max(rack.rate, 8000) * 0.05); rack.dsp.place.settle()
         var p: AudioDeviceIOProcID?
         var st = AudioDeviceCreateIOProcIDWithBlock(&p, d, q) { [unowned self] _, _, _, outData, _ in self.render(outData) }
         guard st == noErr, let pp = p else { rack.fxError = "MASTER bus: no IOProc (\(st))"; return }
@@ -117,21 +120,25 @@ final class MasterBus {
         for i in 0..<frames { l[i] = 0; r[i] = 0 }
         for f in list.feeds { f.add(l, r, frames: frames) }
         var o0 = l, o1 = r
-        if let c = c { c.run(frames); o0 = c.res0; o1 = c.res1 }
+        let place = rack.dsp.place
+        var lim = false, hit = false, gain: UnsafePointer<Float>?
+        place.begin(frames, late: c?.late ?? 0)
+        if let c = c { place.before(l, r); c.run(frames); o0 = c.res0; o1 = c.res1; if place.loud { lim = true; gain = place.after() } else { place.skip() } } else { place.skip() }
         var oc = 0
         for b in outs {
             guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
             let n = max(1, Int(b.mNumberChannels)), fr = min(frames, Int(b.mDataByteSize) / (4 * n))
             for k in 0..<n {
-                if oc < 2 { let src = oc == 0 ? o0 : o1; for i in 0..<fr { d[i * n + k] = src[i] } } else { for i in 0..<fr { d[i * n + k] = 0 } }
+                if oc < 2 { let src = oc == 0 ? o0 : o1; if lim, let gain { for i in 0..<fr { d[i * n + k] = softLimit(src[i] * gain[i], &hit) } } else { for i in 0..<fr { d[i * n + k] = src[i] } } } else { for i in 0..<fr { d[i * n + k] = 0 } }
                 oc += 1
             }
         }
+        if hit { rack.dsp.clips &+= 1 }
     }
     var json: [String: Any] {
-        ["fx": rack.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open] as [String: Any]).merging($0.keyJson) { a, _ in a } }, "bypass": rack.rackOff, "error": rack.fxError, "bus": running,
+        ["fx": rack.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open] as [String: Any]).merging($0.keyJson) { a, _ in a } }, "bypass": rack.rackOff, "fader": rack.rackPost ? "post" : "pre", "error": rack.fxError, "bus": running,
          "device": uid, "rate": Int(rack.rate), "rack_rate": Int(rack.rackRate), "feeds": members.count,
-         "rack": ["ok": rack.dsp.chain?.ok ?? 0, "bad": rack.dsp.chain?.bad ?? 0, "converts": rack.dsp.chain?.converts ?? false, "peak_out": Double(rack.dsp.chain?.peakOut ?? 0)] as [String: Any]]
+         "rack": ["ok": rack.dsp.chain?.ok ?? 0, "bad": rack.dsp.chain?.bad ?? 0, "converts": rack.dsp.chain?.converts ?? false, "peak_in": Double(rack.dsp.place.seen), "peak_out": Double(rack.dsp.chain?.peakOut ?? 0)] as [String: Any]]
     }
 }
 

@@ -22,10 +22,11 @@ import QuartzCore
 }
 
 final class DSP {
-    var target: Float = 1          // linear gain wanted
-    var cur: Float = 1             // linear gain now (ramped)
+    var metered = true             // false on the bench: there the meter shows the rack's own sound (Bench.swift)
+    let place: Place               // v68: the fader, mute and duck, before or after the rack (Place.swift)
+    var cur: Float { place.gain }  // linear gain now (ramped)
+    init(master: Bool = false) { place = Place(device: master) }
     var peakL: Float = 0, peakR: Float = 0
-    var step: Float = 1.0 / 2400   // per frame: full travel in 50 ms at 48 kHz
     var chain: FXChain?            // the app's effect rack (Rack.swift); nil = straight through
     var feed: BusFeed?             // v52: set while MASTER has plugins: the sound goes to the master bus (MasterBus.swift), not out
     var key: KeyRing?              // v56: set while a plugin on another strip listens to this one (Sidechain.swift)
@@ -79,7 +80,7 @@ final class Strip: ObservableObject, Identifiable {
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
     var test = false                        // v66: every process of it is a test player: the strip goes when they do
-    let dsp = DSP()
+    let dsp: DSP
     let feed = BusFeed()                     // v52: its way into the master bus
     var tapID = AudioObjectID(kAudioObjectUnknown), aggID = AudioObjectID(kAudioObjectUnknown)
     var procID: AudioDeviceIOProcID?
@@ -87,11 +88,15 @@ final class Strip: ObservableObject, Identifiable {
     var lastSound = Date.distantPast
     @Published var outUID: String           // "" = the Mac's default output; else the UID of the strip's own device (v16)
     @Published var rackOff: Bool            // v65: the whole rack bypassed (Mixer.setRackOff); every plugin keeps its own bypass
+    @Published var rackPost: Bool           // v68: the whole rack after the fader (Mixer.setRackPost)
     @Published var colour: [Int]?           // v21: the colour Marko chose (0-127 each, the E16's numbers); nil = the app's default
     init(id: String, name: String, icon: NSImage?, db: Float) {
         self.id = id; self.name = name; self.icon = icon; self.db = db; self.live = Live(db)
         self.outUID = UserDefaults.standard.string(forKey: "out." + id) ?? ""
         self.rackOff = Mixer.racksOff.contains(id)
+        self.rackPost = Mixer.racksPost.contains(id)
+        self.dsp = DSP(master: id == Master.id)
+        dsp.place.post = rackPost; dsp.place.settle()
         self.colour = UserDefaults.standard.array(forKey: "colour." + id) as? [Int]
     }
 }
@@ -166,8 +171,14 @@ final class Mixer: ObservableObject {
         return !duckExceptNames.contains { n.contains($0.lowercased()) }
     }
     // the bottom of the fader (-60) is silence, not a quiet -60 dB (v14)
-    func effective(_ s: Strip) -> Float { (s.mute || s.db <= -59.9) ? 0 : Self.lin(s.db) * Self.lin(Master.shared.boost) * (ducked(s) ? Self.lin(duckDb) : 1) }
-    func apply() { for s in strips { s.dsp.target = effective(s) } }
+    // v68: in two parts, because the fader may stand before the rack; mute, duck and MASTER's boost never do
+    func apply() {
+        for s in strips {
+            s.dsp.place.fader = s.db <= -59.9 ? 0 : Self.lin(s.db)
+            s.dsp.place.rest = s.mute ? 0 : Self.lin(Master.shared.boost) * (ducked(s) ? Self.lin(duckDb) : 1)
+        }
+        MasterBus.shared.follow()
+    }
 
     func set(_ s: Strip, db: Float? = nil, mute: Bool? = nil) {
         if let d = db { s.db = max(-60, min(12, d)); saveLater("db." + s.id, s.db) }
@@ -412,7 +423,7 @@ final class Mixer: ObservableObject {
         if s.rate != rate { s.rate = rate; if !s.fx.isEmpty { prepare(s) } }
         let d = s.dsp
         d.inSkip = Self.inputBuffers(Self.device(uid: clockUID))      // v29: the tap's buffers come after the device's own inputs
-        d.step = 1 / Float(rate * 0.05); d.target = effective(s); d.cur = d.target
+        apply(); d.place.step = 1 / Float(rate * 0.05); d.place.settle()
         var br: RateBridge?
         if !direct {
             br = RateBridge(inRate: rate, outRate: outR, outDev: Self.device(uid: uid), inBlock: DevRate.block(a))
@@ -480,10 +491,7 @@ final class Mixer: ObservableObject {
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
         guard frames > 0 else { return }
-        let g0 = g.cur, target = g.target
-        var g1 = g0
-        if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
-        g.cur = g1
+        let (g0, g1) = g.place.begin(frames, late: 0); defer { g.place.skip() }
         let lim = g0 > 1.0001 || g1 > 1.0001; var hit = false
         var ib = skip, ic = 0, ch = 0
         var pl = g.peakL, pr = g.peakR
@@ -515,7 +523,7 @@ final class Mixer: ObservableObject {
         if hit { g.clips &+= 1 }
         g.peakL = pl; g.peakR = ch > 1 ? pr : pl
     }
-    /// the same with a rack: tap -> two plain channels (meter here) -> the effects -> fader -> speakers
+    /// the same with a rack: tap -> two plain channels (meter here) -> the effects -> fader -> speakers; v68: or the fader before them
     static func renderFX(_ g: DSP, _ c: FXChain, _ inData: UnsafePointer<AudioBufferList>, _ outData: UnsafeMutablePointer<AudioBufferList>) {
         let ins = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData))
         let outs = UnsafeMutableAudioBufferListPointer(outData)
@@ -539,14 +547,11 @@ final class Mixer: ObservableObject {
             }
         }
         if ch == 0 { for i in 0..<frames { c.a0[i] = 0; c.a1[i] = 0 } } else if ch == 1 { for i in 0..<frames { c.a1[i] = c.a0[i] }; pr = pl }
-        g.peakL = pl; g.peakR = pr
+        if g.metered { g.peakL = pl; g.peakR = pr }
+        g.place.begin(frames, late: c.late); g.place.before(c.a0, c.a1)      // v68: POST = the fader is in here
         c.run(frames)
-        let g0 = g.cur, target = g.target
-        var g1 = g0
-        if target < g0 { g1 = max(target, g0 - g.step * Float(frames)) } else if target > g0 { g1 = min(target, g0 + g.step * Float(frames)) }
-        g.cur = g1
+        let lim = g.place.loud, gain = g.place.after(); var hit = false
         var oc = 0
-        let lim = g0 > 1.0001 || g1 > 1.0001; var hit = false
         defer { if hit { g.clips &+= 1 } }
         for b in outs {
             guard let d = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
@@ -554,7 +559,7 @@ final class Mixer: ObservableObject {
             for k in 0..<n {
                 if oc < 2 {
                     let src = oc == 0 ? c.res0 : c.res1
-                    for i in 0..<fr { let y = src[i] * (g0 + (g1 - g0) * Float(i) / Float(frames)); d[i * n + k] = lim ? softLimit(y, &hit) : y }
+                    for i in 0..<fr { let y = src[i] * gain[i]; d[i * n + k] = lim ? softLimit(y, &hit) : y }
                 } else { for i in 0..<fr { d[i * n + k] = 0 } }
                 oc += 1
             }

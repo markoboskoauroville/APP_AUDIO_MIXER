@@ -4,6 +4,7 @@
 // the keyboard of whoever sits at the Mac are not touched. Does nothing without --bench. Driver: tools/bench.py.
 import SwiftUI
 import AppKit
+import CoreAudio
 
 final class BenchWindow: NSWindow { override var isKeyWindow: Bool { true }; override var isMainWindow: Bool { true } }
 
@@ -51,12 +52,19 @@ enum Bench {
     /// v56: strips that carry silence instead of the sine (POST /bench/quiet), and strips whose app "quit": no block at all
     private static var still: Set<String> = [], gone: Set<String> = []
     private static let flat: UnsafeMutablePointer<Float> = { let p = UnsafeMutablePointer<Float>.allocate(capacity: 512); p.initialize(repeating: 0, count: 512); return p }()
+    /// v68: a strip's sine at another peak (POST /bench/feed {level}), and what left each strip after its fader: the loudest sample, the largest step
+    private static var levels: [String: Double] = [:], left: [String: (out: Float, step: Float, seen: Float, last: Float?)] = [:]
+    private static func list() -> UnsafeMutableAudioBufferListPointer {
+        let l = AudioBufferList.allocate(maximumBuffers: 1), p = UnsafeMutablePointer<Float>.allocate(capacity: 1024); p.initialize(repeating: 0, count: 1024)
+        l[0] = AudioBuffer(mNumberChannels: 2, mDataByteSize: 1024 * 4, mData: p); return l
+    }
+    private static let tapped = list(), played = list()
     private static func turn() {
         let now = CACurrentMediaTime(); if before > 0 { longest = max(longest, now - before) }; before = now
         blocks += 1
         for s in Mixer.shared.strips {
             if gone.contains(s.id) { continue }
-            let level = still.contains(s.id) ? 0 : 0.1
+            let level = still.contains(s.id) ? 0 : levels[s.id] ?? 0.1
             guard let c = s.dsp.chain else {
                 if hasRack.contains(s.id) { dry += 1 }
                 s.dsp.peakL = max(s.dsp.peakL, Float(level)); s.dsp.peakR = s.dsp.peakL          // v57: a strip without plugins has a meter too
@@ -65,8 +73,13 @@ enum Bench {
             }
             hasRack.insert(s.id)
             let was = c.bad
-            for i in 0..<512 { let v = Float(level * sin(phase + Double(i) * 2 * .pi * 440 / 48000)); c.a0[i] = v; c.a1[i] = v }
-            c.run(512); bad += c.bad - was
+            // v68: through the app's own render, tap to speakers, on buffers of the bench; the meter stays the rack's own sound
+            let into = tapped[0].mData!.assumingMemoryBound(to: Float.self), from = played[0].mData!.assumingMemoryBound(to: Float.self)
+            for i in 0..<512 { let v = Float(level * sin(phase + Double(i) * 2 * .pi * 440 / 48000)); into[i * 2] = v; into[i * 2 + 1] = v }
+            s.dsp.metered = false; Mixer.renderFX(s.dsp, c, tapped.unsafePointer, played.unsafeMutablePointer); bad += c.bad - was
+            var o = left[s.id] ?? (0, 0, 0, nil); o.seen = max(o.seen, s.dsp.place.seen)
+            for i in 0..<512 { let x = from[i * 2]; o.out = max(o.out, abs(x)); if let z = o.last { o.step = max(o.step, abs(x - z)) }; o.last = x }
+            left[s.id] = o
             if let k = s.dsp.key { k.write(c.res0, c.res1, frames: 512) }
             var p = last[s.id] ?? c.res0[0], top: Float = 0
             for i in 0..<512 { jump = max(jump, abs(c.res0[i] - p)); p = c.res0[i]; top = max(top, abs(p)) }
@@ -135,7 +148,7 @@ enum Bench {
         case "/bench/feed":                                        // v56: {app, sound: on | silent | gone}
             guard let s = Mixer.shared.find(b["app"] as? String ?? "") else { return ["ok": false, "error": "no such strip"] }
             let how = b["sound"] as? String ?? "on"
-            q.sync { still.remove(s.id); gone.remove(s.id); if how == "silent" { still.insert(s.id) } else if how == "gone" { gone.insert(s.id) } }
+            q.sync { still.remove(s.id); gone.remove(s.id); if let v = (b["level"] as? NSNumber)?.doubleValue { levels[s.id] = max(0, min(1, v)) }; if how == "silent" { still.insert(s.id) } else if how == "gone" { gone.insert(s.id) } }
             return ["ok": true]
         case "/bench/drag":
             let z = at(num("to_x"), num("to_y"))
@@ -162,8 +175,9 @@ enum Bench {
             v.setFrameSize(NSSize(width: num("w"), height: num("h"))); return ["ok": true]
         case "/bench/audio":
             return q.sync {
-                let o: [String: Any] = ["blocks": blocks, "dry": dry, "bad": bad, "largest_step": Double(jump), "loudest_block": Double(loud), "quietest_block": Double(quiet), "longest_gap_ms": longest * 1000]
-                if b["reset"] as? Bool == true { blocks = 0; dry = 0; bad = 0; jump = 0; loud = 0; quiet = 1; longest = 0; last = [:] }
+                let o: [String: Any] = ["blocks": blocks, "dry": dry, "bad": bad, "largest_step": Double(jump), "loudest_block": Double(loud), "quietest_block": Double(quiet), "longest_gap_ms": longest * 1000,
+                                        "strips": left.mapValues { ["out": Double($0.out), "step": Double($0.step), "seen": Double($0.seen)] }]
+                if b["reset"] as? Bool == true { blocks = 0; dry = 0; bad = 0; jump = 0; loud = 0; quiet = 1; longest = 0; last = [:]; left = [:] }
                 return o
             }
         default: return ["ok": false, "error": "unknown"]

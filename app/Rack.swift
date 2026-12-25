@@ -1,7 +1,7 @@
 // Rack.swift: an effect rack for every app. Marko, 12.12.2026: "build in effect rack for each app and also for master
 // output, basically replacing SoundSource forever ... small representation of each effect ... in a big view we go to the
 // Blue Cat Audio ... PatchWork." Every Audio Unit effect on this Mac can sit in a strip's rack (Blue Cat PatchWork first
-// in the list: it is a rack of its own). The app's sound goes tap -> rack -> fader -> speakers.
+// in the list: it is a rack of its own). The app's sound goes tap -> rack -> fader -> speakers (v68: or tap -> fader -> rack, Place.swift).
 // v52: MASTER has the same rack (MasterBus.swift): its rack is a Strip too, and its sound is one bus on the Mac's output.
 import AVFoundation
 import AudioToolbox
@@ -122,6 +122,15 @@ extension Mixer {
         for u in s.fx { u.rackOff = on; Self.setBypass(u) }
     }
 
+    /// v68: the ids of the strips whose rack stands after the fader, MASTER's too; kept in the settings file
+    static var racksPost: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "rackPost") ?? []) }
+    /// the whole rack after the fader, or before it: the button, the menu and POST /rack {fader}
+    func setRackPost(_ s: Strip, _ on: Bool) {
+        s.rackPost = on; s.dsp.place.post = on
+        var ids = Self.racksPost; if on { ids.insert(s.id) } else { ids.remove(s.id) }
+        UserDefaults.standard.set(ids.sorted(), forKey: "rackPost")
+    }
+
     /// (re)builds what the audio thread runs for this strip. v50: a plugin that already runs at the rack's rate is left running,
     /// and the new chain replaces the old one in one step. v52: the rack's rate is the channel's when every plugin takes it, else
     /// the first rate they all take (RackRate.candidates) and the chain converts in and out. Until v51 a plugin that refused the
@@ -203,6 +212,7 @@ extension Mixer {
 /// v60: where things stand in a strip as it is drawn, for GET /ui `racks` (main thread only)
 enum RackSizes {
     static var at: [String: [String: CGRect]] = [:]              // strip id -> part -> its frame in the strip
+    private static func foot(_ l: RackFoot.Look, _ on: Bool) -> [String: Any] { ["on": on, "fill": l.lamp, "ink": l.ink, "ground": l.ground, "solid": l.works, "works": l.works] }
     /// the slots from the fader up, with the heights of the strip, its fader and its meter
     static func json(_ s: Strip) -> [String: Any] {
         let a = at[s.id] ?? [:]
@@ -215,7 +225,7 @@ enum RackSizes {
             return ["x": Double(r.minX), "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)].merging(more) { x, _ in x }
         }
         return ["app": s.name, "strip": h("strip"), "fader": h("fader"), "meter": h("meter"), "slots": slots,
-                "in": part("in", ["on": !s.rackOff, "fill": RackFoot.fill(s), "works": RackFoot.works(s)]), "arrow": part("arrow", ["points": "up"])]
+                "in": part("in", foot(RackFoot.inLook(s), !s.rackOff)), "place": part("place", foot(RackFoot.placeLook(s), s.rackPost)), "arrow": part("arrow", ["points": "up"])]
     }
 }
 extension View {
@@ -250,22 +260,35 @@ struct RackView: View {
     }
 }
 /// v67 (Marko, 25.12.2026: "the whole chain disable enable disable button like in DaVinci Resolve in/out button for the whole chain at
-/// once"): the row under the slots, nearest the fader. In: green = the chain is in, white = it is out; the action of the menu's Bypass
-/// rack and of POST /rack. The arrow: the signal runs from the bottom up. The rest of the row is free for PRE/POST.
+/// once"): the row under the slots, nearest the fader. In: green = the chain is in, white = it is out. v68 ("So this is the switch next to
+/// in"): PRE, white = the chain stands before the fader; POST, green = after it. The arrow: the signal runs from the bottom up.
+/// A full button switches something; on an empty rack both are outlines with their word in the full colour (v67 dimmed them: unreadable).
 struct RackFoot: View {
     @ObservedObject var s: Strip
-    static func fill(_ s: Strip) -> [Double] { s.rackOff ? [1, 1, 1] : [0x33 / 255.0, 0xD1 / 255.0, 0x7A / 255.0] }
-    /// an empty rack has nothing to take out (the menu entry is grey there too), but one emptied while out can be brought back in
-    static func works(_ s: Strip) -> Bool { s.rackOff || !s.fx.isEmpty }
+    struct Look { let lamp: [Double], works: Bool, ground, ink: [Double] }      // the lamp's colour; what the word stands on and is written in
+    private static func look(_ on: Bool, _ works: Bool) -> Look {
+        let lamp = on ? [0x33 / 255.0, 0xD1 / 255.0, 0x7A / 255.0] : [1, 1, 1]
+        let dark = [0.1, 0.1, 0.1]
+        return Look(lamp: lamp, works: works, ground: works ? lamp : dark, ink: works ? SlotInk.on(lamp) : lamp)
+    }
+    /// an empty rack has nothing to switch (the menu entries are grey there too), but one emptied while out or POST can be brought back
+    static func inLook(_ s: Strip) -> Look { look(!s.rackOff, s.rackOff || !s.fx.isEmpty) }
+    static func placeLook(_ s: Strip) -> Look { look(s.rackPost, s.rackPost || !s.fx.isEmpty) }
+    private func button(_ t: String, _ l: Look, _ w: CGFloat, _ part: String, _ id: String, _ help: String, _ value: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(t).font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(l.ink)).frame(width: w, height: Split.slot)
+                .background(FXSlot.colour(l.ground), in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(FXSlot.colour(l.lamp), lineWidth: 1)).contentShape(Rectangle())
+        }.buttonStyle(FootPress()).pressHover().allowsHitTesting(l.works).noted(s.id, part)
+            .help(l.works ? help : "No plug-in in this rack").accessibilityLabel(t).accessibilityValue(value).accessibilityIdentifier(id + s.id)
+    }
+    /// no dimming of its own: a button that has nothing to switch stays readable
+    private struct FootPress: ButtonStyle { func makeBody(configuration c: Configuration) -> some View { c.label } }
     var body: some View {
-        let fill = RackFoot.fill(s), works = RackFoot.works(s)
+        let i = RackFoot.inLook(s), p = RackFoot.placeLook(s)
         HStack(spacing: 3) {
-            Button { Mixer.shared.setRackOff(s, !s.rackOff) } label: {
-                Text("In").font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(SlotInk.on(fill))).frame(width: 30, height: Split.slot)
-                    .background(FXSlot.colour(fill), in: RoundedRectangle(cornerRadius: 3)).contentShape(Rectangle())
-            }.buttonStyle(.plain).pressHover().disabled(!works).opacity(works ? 1 : 0.4).noted(s.id, "in")
-                .help(!works ? "No plug-in in this rack" : s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass")
-                .accessibilityLabel("In").accessibilityValue(s.rackOff ? "out" : "in").accessibilityIdentifier("rack-in." + s.id)
+            button("In", i, 30, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
+            button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { if p.works { Mixer.shared.setRackPost(s, !s.rackPost) } }
             Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 12, height: Split.slot).noted(s.id, "arrow")
                 .help("The signal runs from the bottom up").accessibilityLabel("The signal runs from the bottom up")
             Spacer(minLength: 0)
