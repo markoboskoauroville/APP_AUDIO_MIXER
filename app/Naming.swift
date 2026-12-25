@@ -25,6 +25,8 @@ enum Naming {
         while i < size && buf[i] == 0 { i += 1 }
         return buf[i..<size].split(separator: 0, omittingEmptySubsequences: false).prefix(argc).map { String(decoding: $0, as: UTF8.self) }
     }
+    /// v66 (AAM-T1): a player started by a test of this repository says so in its arguments
+    static func isTest(_ pid: pid_t) -> Bool { args(pid).contains("--aam-test") }
     /// the script an interpreter runs: its path, or the module after -m; nil for -c, stdin and a bare prompt
     private static func script(_ args: [String]) -> String? {
         var i = 1

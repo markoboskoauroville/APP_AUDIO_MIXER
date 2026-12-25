@@ -1,4 +1,4 @@
-// AAM Tone: a player WITH a bundle id, so a tap can hear it (python and afplay have none: calls 0). args: seconds, dB of the tone, [sound file]
+// AAM Tone: a player WITH a bundle id, so a tap can hear it (python and afplay have none: calls 0). args: seconds, dB of the tone, [sound file] [--aam-test: the mixer drops its strip when it ends]
 import AVFoundation
 let s = Double(CommandLine.arguments.dropFirst().first ?? "8")!, db = Double(CommandLine.arguments.dropFirst(2).first ?? "-34")!
 if CommandLine.arguments.count > 3 { let p = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: CommandLine.arguments[3])); p.play(); Thread.sleep(forTimeInterval: s); exit(0) }

@@ -78,6 +78,7 @@ final class Strip: ObservableObject, Identifiable {
     var rateApplied = false                  // the rate Marko chose for this channel is asked for once per run
     var objects: [AudioObjectID] = []
     var pids: [pid_t] = []
+    var test = false                        // v66: every process of it is a test player: the strip goes when they do
     let dsp = DSP()
     let feed = BusFeed()                     // v52: its way into the master bus
     var tapID = AudioObjectID(kAudioObjectUnknown), aggID = AudioObjectID(kAudioObjectUnknown)
@@ -343,7 +344,7 @@ final class Mixer: ObservableObject {
                 strips.append(st); s = st; changed = true; restoreRack(st)
             }
             guard let strip = s else { continue }
-            strip.pids = g.pids
+            if strip.pids != g.pids { strip.pids = g.pids; strip.test = g.pids.allSatisfy(Naming.isTest) }
             if strip.sounding != g.running { strip.sounding = g.running }
             let objs = g.objs.sorted()
             strip.inUID = playsInto(strip, objs: objs, def: out)
@@ -354,14 +355,14 @@ final class Mixer: ObservableObject {
         for s in strips where groups[s.id] == nil && !Bench.on {
             if s.sounding { s.sounding = false }
             if s.tapID != kAudioObjectUnknown { teardown(s) }
-            if Date().timeIntervalSince(s.lastSound) > 600 { s.fx.forEach { PluginWindows.shared.close($0) }; strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes
+            if s.test || Date().timeIntervalSince(s.lastSound) > 600 { s.fx.forEach { PluginWindows.shared.close($0) }; strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes; a test player at once
         }
         // v14: every app keeps its place (and so its E16 knob) for good: a new app goes to the end, nothing shifts when
         // another app starts or stops sounding. Until v13 the strips were sorted by name, so a new app pushed the others
         // one knob to the right (Marko, 12.12.2026: "these apps are somehow mixed").
         if changed {
             var order = UserDefaults.standard.stringArray(forKey: "order") ?? []
-            for st in strips where !order.contains(st.id) { order.append(st.id) }
+            for st in strips where !st.test && !order.contains(st.id) { order.append(st.id) }      // a test takes no place
             UserDefaults.standard.set(order, forKey: "order")
             strips.sort { (order.firstIndex(of: $0.id) ?? 9999) < (order.firstIndex(of: $1.id) ?? 9999) }
             UserDefaults.standard.set(strips.map { $0.id }, forKey: "shown")

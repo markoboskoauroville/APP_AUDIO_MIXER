@@ -8,5 +8,5 @@ echo '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBu
 codesign --force -s - "$D/AAM Tone.app" 2>/dev/null
 say -o "$D/v.aiff" "This is a short test of the voice through the mixer. One, two, three, four, five, six, seven, eight, nine, ten. The quick brown fox jumps over the lazy dog."
 sox "$D/v.aiff" -r 48000 -c 2 -b 16 "$D/v.wav" gain -n -22
-open -g -n "$D/AAM Tone.app" --args 9 -34 "$D/v.wav"
+open -g -n "$D/AAM Tone.app" --args 9 -34 "$D/v.wav" --aam-test
 python3 live.py
