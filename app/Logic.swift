@@ -155,6 +155,14 @@ enum Split {
         let most = max(minMixer, window - handle - minSide)
         return min(most, max(minMixer, wish > 0 ? wish : (window * 0.4).rounded())).rounded()
     }
+    static let slot: CGFloat = 18, slotGap: CGFloat = 2
+    static let minFader: CGFloat = 120          // v60: the marks 6 dB apart still stand 10 pt from each other, so their figures do not touch
+    static let stripRest: CGFloat = 220         // all of MASTER's strip but its rack and its fader (an app's is lower), with its margins
+    /// v60: how high the strips are: the window's height, but never so low that the longest rack (its rows: slots, the empty one,
+    /// UNDO, + FX) leaves a fader under minFader; then the area scrolls
+    static func high(view: CGFloat, rows: Int, over: Bool) -> CGFloat {
+        max(view, stripRest + (over ? bar + 4 : 0) + CGFloat(rows) * (slot + slotGap) - slotGap + minFader)
+    }
     /// the mixer exactly as wide as MASTER and all strips need
     static func allStrips(_ n: Int) -> CGFloat { max(minMixer, masterZone + stripsWidth(n, each: stripMin)) }
     static func stripsWidth(_ n: Int, each w: CGFloat) -> CGFloat { CGFloat(n) * w + CGFloat(max(0, n - 1)) * stripGap + stripTail }

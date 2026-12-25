@@ -12,13 +12,20 @@ final class FXInput {
     var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>?
     var want: Float = 1, wet: Float = 1            // 1 = the plugin, 0 = bypassed; wet follows want
     var late = 0                                   // the plugin's latency in samples
+    var chIn = 2, chOut = 2                        // v59: what the unit runs with (main thread, FXStart, before the chain has it)
+    private let m0: UnsafeMutablePointer<Float>    // v59: the middle of the strip, for a unit that takes one channel
     private let r0: UnsafeMutablePointer<Float>, r1: UnsafeMutablePointer<Float>
     private var at = 0
     init() {
+        m0 = .allocate(capacity: FXChain.cap); m0.initialize(repeating: 0, count: FXChain.cap)
         r0 = .allocate(capacity: FXInput.ring); r0.initialize(repeating: 0, count: FXInput.ring)
         r1 = .allocate(capacity: FXInput.ring); r1.initialize(repeating: 0, count: FXInput.ring)
     }
-    deinit { r0.deallocate(); r1.deallocate() }
+    deinit { m0.deallocate(); r0.deallocate(); r1.deallocate() }
+    /// audio thread: what the unit reads in this block (at most FXChain.cap frames): both sides, or their middle
+    @inline(__always) func give(_ a: UnsafeMutablePointer<Float>, _ b: UnsafeMutablePointer<Float>, _ n: Int) {
+        if chIn == 1 { for i in 0..<n { m0[i] = 0.5 * (a[i] + b[i]) }; in0 = m0; in1 = m0 } else { in0 = a; in1 = b }
+    }
     /// audio thread: what goes into the plugin is kept, before the plugin runs
     @inline(__always) func keep(_ a: UnsafePointer<Float>, _ b: UnsafePointer<Float>, _ n: Int) {
         let m = FXInput.ring - 1
@@ -152,9 +159,11 @@ final class FXChain {
         var s0 = x0, s1 = x1, d0 = b0, d1 = b1
         let bytes = frames * 4
         for k in 0..<units.count {
-            inputs[k].in0 = s0; inputs[k].in1 = s1; inputs[k].keep(s0, s1, frames)
+            let one = inputs[k].chOut == 1                                 // v59: a mono unit fills one buffer
+            inputs[k].give(s0, s1, frames); inputs[k].keep(s0, s1, frames)
+            out.count = one ? 1 : 2
             out[0].mNumberChannels = 1; out[0].mDataByteSize = UInt32(bytes); out[0].mData = UnsafeMutableRawPointer(d0)
-            out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1)
+            if !one { out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1) }
             var flags = AudioUnitRenderActionFlags()
             var ts = AudioTimeStamp(); ts.mSampleTime = sampleTime; ts.mFlags = .sampleTimeValid
             let key = keys[k]
@@ -163,7 +172,8 @@ final class FXChain {
             key?.end()
             if st == noErr {
                 if let p = out[0].mData, p != UnsafeMutableRawPointer(d0) { memcpy(d0, p, bytes) }
-                if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
+                if one { memcpy(d1, d0, bytes) }                          // its one channel on both sides
+                else if let p = out[1].mData, p != UnsafeMutableRawPointer(d1) { memcpy(d1, p, bytes) }
                 inputs[k].mix(d0, d1, frames, rate)
                 let t0 = s0, t1 = s1; s0 = d0; s1 = d1; d0 = t0; d1 = t1
                 ok &+= 1
@@ -190,13 +200,39 @@ enum FXStart {
         var n = UInt32(0), z = UInt32(4)
         return AudioUnitGetProperty(unit, kAudioUnitProperty_ElementCount, kAudioUnitScope_Input, 0, &n, &z) == noErr ? Int(n) : 1
     }
+    /// v59: the channels to try, in order: stereo, and only for a unit that says it takes no stereo also 1 in 1 out and 1 in 2 out, as
+    /// far as it offers them. (Waves lists its mono plugins as units of their own, 1 in 1 out: until v58 they were refused, -10868.)
+    /// A unit that says nothing takes any n in n out: its refusal is about the rate, and the rack goes on to the next rate.
+    static func layouts(_ unit: AudioUnit) -> [(Int, Int)] {
+        var z = UInt32(0), w = DarwinBoolean(false)
+        guard AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_SupportedNumChannels, kAudioUnitScope_Global, 0, &z, &w) == noErr, z > 0 else { return [(2, 2)] }
+        var info = [AUChannelInfo](repeating: AUChannelInfo(), count: Int(z) / MemoryLayout<AUChannelInfo>.stride)
+        guard AudioUnitGetProperty(unit, kAudioUnitProperty_SupportedNumChannels, kAudioUnitScope_Global, 0, &info, &z) == noErr else { return [(2, 2)] }
+        return layouts(info.map { (Int($0.inChannels), Int($0.outChannels)) })
+    }
+    static func layouts(_ info: [(Int, Int)]) -> [(Int, Int)] {
+        func fits(_ said: Int, _ n: Int) -> Bool { said >= 0 ? said == n : said >= -2 || n <= -said }      // -1, -2 = any number; -8 = up to 8
+        func offers(_ i: Int, _ o: Int) -> Bool { info.contains { fits($0.0, i) && fits($0.1, o) && !($0.0 == -1 && $0.1 == -1 && i != o) } }
+        if info.isEmpty || offers(2, 2) { return [(2, 2)] }
+        return [(2, 2)] + [(1, 1), (1, 2)].filter { offers($0.0, $0.1) }
+    }
     /// its format on both sides, its input from FXInput, its second input (if it has one) from FXKey
     static func start(_ unit: AudioUnit, _ input: FXInput, _ key: FXKey, _ r: Double) -> OSStatus {
-        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: r, channels: 2) else { return -1 }
+        var first: OSStatus = noErr
+        for (i, o) in layouts(unit) {
+            input.chIn = i; input.chOut = o                       // before the unit starts: some render while they initialize
+            let st = start(unit, input, key, r, i, o)
+            if st == noErr { return noErr }
+            if first == noErr { first = st }
+        }
+        input.chIn = 2; input.chOut = 2
+        return first
+    }
+    private static func start(_ unit: AudioUnit, _ input: FXInput, _ key: FXKey, _ r: Double, _ i: Int, _ o: Int) -> OSStatus {
         let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        var asbd = fmt.streamDescription.pointee
-        var st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &asbd, size)
-        if st == noErr { st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &asbd, size) }
+        var fi = format(r, UInt32(i)), fo = format(r, UInt32(o))
+        var st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &fi, size)
+        if st == noErr { st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &fo, size) }
         var maxF = UInt32(FXChain.cap)
         AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, 4)
         var cb = AURenderCallbackStruct(inputProc: fxInputProc, inputProcRefCon: Unmanaged.passUnretained(input).toOpaque())

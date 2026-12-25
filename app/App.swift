@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 58
+let VERSION = 60
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -222,8 +222,8 @@ struct StripView: View {
             StripRateMenu(s: s)                 // v51: "96 kHz → 48 kHz"
             RackView(s: s, tint: tint)
             HStack(spacing: 5) {
-                MeterPair(lv: s.levels).padding(.vertical, 17)
-                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66)
+                MeterPair(lv: s.levels).noted(s.id, "meter").padding(.vertical, 17)
+                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66).noted(s.id, "fader")
             }.frame(maxHeight: .infinity)
             Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(0.5).foregroundStyle(K.accent)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
@@ -239,7 +239,7 @@ struct StripView: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its colour." : "\(s.name): click to switch the channel off. Right-click: its colour.") : s.problem)
         }
-        .padding(.vertical, 10).frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
+        .padding(.vertical, 10).noted(s.id, "strip").coordinateSpace(name: "strip").frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(s.problem) } }
         .selectable(s.id, tint: tint)                 // v47: click = selected, arrows and wheel move it
     }
@@ -339,7 +339,7 @@ struct Root: View {
             // that the area scrolls) and share its width (each strip from 112 to 220 pt; narrower than that, the apps scroll sideways)
             GeometryReader { g in
                 let (w, over) = Split.strips(m.strips.count, mixer: g.size.width)
-                let high = max(260, g.size.height)
+                let high = Split.high(view: g.size.height, rows: m.rackRows, over: over)
                 ScrollView(.vertical) {
                     HStack(spacing: 0) {
                         // v50: when the strips run over, the thick scroller has a lane of its own under them, and MASTER ends on their line
@@ -451,10 +451,10 @@ struct MasterStrip: View {
                 .background(K.well.opacity(0.5), in: RoundedRectangle(cornerRadius: 3))
             RackView(s: rack, tint: tint)                            // v52: the same plugin slots as a channel
             HStack(spacing: 5) {
-                MeterPair(lv: ms.levels).padding(.vertical, 17)
+                MeterPair(lv: ms.levels).noted(Master.id, "meter").padding(.vertical, 17)
                     .help("The loudest app after its fader: what this mixer hands the output, before the system volume")
                 Fader(db: Binding(get: { ms.live.v }, set: { ms.set(db: $0) }), tint: tint, live: ms.live).frame(width: 66)
-                    .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35)
+                    .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35).noted(Master.id, "fader")
             }.frame(maxHeight: .infinity)
             // v26: the same fixed place also says when another app changes the volume while MASTER moves (no layout shift)
             Text(!ms.settable ? "No volume on this device" : (ms.warning.isEmpty ? " " : ms.warning)).font(.system(size: 9, weight: .medium)).foregroundStyle(K.hot)
@@ -470,7 +470,7 @@ struct MasterStrip: View {
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its colour." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its colour.")
         }
-        .padding(.vertical, 10).frame(width: 112)
+        .padding(.vertical, 10).noted(Master.id, "strip").coordinateSpace(name: "strip").frame(width: 112)
         .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(tint.opacity(0.35), lineWidth: 1))
         .overlay(alignment: .top) { if !rack.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(rack.problem) } }

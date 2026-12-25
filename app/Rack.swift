@@ -150,7 +150,7 @@ extension Mixer {
     }
     /// a plugin that would not start, in plain words
     static func refusal(_ name: String, _ st: OSStatus, rate: Double) -> String {
-        st == kAudioUnitErr_FormatNotSupported ? "\(name) takes no rate this rack can run at (\(Rates.label(rate)), stereo)" : "\(name) would not start (\(st))"
+        st == kAudioUnitErr_FormatNotSupported ? "\(name) takes no rate this rack can run at (\(Rates.label(rate)), stereo or mono)" : "\(name) would not start (\(st))"
     }
 
     func moveEffect(_ s: Strip, _ u: FXUnit, by d: Int) {
@@ -188,14 +188,41 @@ extension Mixer {
     }
 }
 
-/// the small view of a rack inside a strip, MASTER too: one slot per effect (v53) and + FX
+/// v60: where things stand in a strip as it is drawn, for GET /ui `racks` (main thread only)
+enum RackSizes {
+    static var at: [String: [String: CGRect]] = [:]              // strip id -> part -> its frame in the strip
+    /// the slots from the fader up, with the heights of the strip, its fader and its meter
+    static func json(_ s: Strip) -> [String: Any] {
+        let a = at[s.id] ?? [:]
+        func h(_ k: String) -> Double { Double(a[k]?.height ?? 0) }
+        let slots = a.filter { $0.key.hasPrefix("slot.") }.sorted { $0.value.minY > $1.value.minY }.map { k, r -> [String: Any] in
+            ["empty": k == "slot.empty", "name": s.fx.first { "slot." + $0.id.uuidString == k }?.short ?? "", "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)]
+        }
+        return ["app": s.name, "strip": h("strip"), "fader": h("fader"), "meter": h("meter"), "slots": slots]
+    }
+}
+extension View {
+    /// this view's place in its strip, noted whenever it changes
+    func noted(_ strip: String, _ part: String) -> some View {
+        background(GeometryReader { g in
+            let r = g.frame(in: .named("strip"))
+            Color.clear.onAppear { RackSizes.at[strip, default: [:]][part] = r }.onChange(of: r) { _, n in RackSizes.at[strip, default: [:]][part] = n }
+                .onDisappear { RackSizes.at[strip]?[part] = nil }
+        })
+    }
+}
+
+/// the small view of a rack inside a strip, MASTER too. v60 (Marko, 25.12.2026: "signal path is from the bottom up", "There will be
+/// always one plugin empty slot available"): the slots stand from the fader up in the order of the signal, s.fx[0] nearest the fader,
+/// and the empty one is the end of the chain, at the top.
 struct RackView: View {
     @ObservedObject var s: Strip
     let tint: Color
     @State private var choosing = false
     var body: some View {
         VStack(spacing: 2) {
-            ForEach(s.fx) { u in FXSlot(s: s, u: u, tint: tint) }
+            EmptySlot(s: s).noted(s.id, "slot.empty")
+            ForEach(s.fx.reversed()) { u in FXSlot(s: s, u: u, tint: tint).noted(s.id, "slot." + u.id.uuidString) }
             if let r = s.removed.last {
                 Button { Mixer.shared.undoRemove(s) } label: {
                     HStack(spacing: 3) { Image(systemName: "arrow.uturn.backward"); Text("UNDO") }.font(.system(size: 9, weight: .bold)).foregroundStyle(K.accent)
@@ -210,6 +237,28 @@ struct RackView: View {
             }
             .background(K.well, in: RoundedRectangle(cornerRadius: 3))
         }
+    }
+}
+/// v60: the free place at the end of the chain: a slot like the others with a plus in its middle; a click opens the chooser
+struct EmptySlot: View {
+    @ObservedObject var s: Strip
+    @State private var choosing = false
+    var body: some View {
+        let fill = FXSlot.fill(s)
+        Button { choosing = true } label: {
+            Image(systemName: "plus").font(.system(size: 10, weight: .bold)).foregroundStyle(FXSlot.colour(SlotInk.on(fill)))
+                .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+        }.buttonStyle(.plain).pressHover().help("Add a plug-in").accessibilityLabel("Add a plug-in in the empty slot").accessibilityIdentifier("strip-empty-slot")
+        .popover(isPresented: $choosing, arrowEdge: .trailing) {
+            PluginChooser(strip: s, add: { Mixer.shared.addEffect(s, $0, window: true) }, close: { choosing = false })
+        }
+        .slotFrame(FXSlot.colour(fill))
+    }
+}
+extension View {
+    /// the size, frame and corner of a slot, filled or empty
+    func slotFrame(_ fill: Color) -> some View {
+        frame(height: Split.slot).background(fill).clipShape(RoundedRectangle(cornerRadius: 3)).padding(.horizontal, 6)
     }
 }
 /// v53: one effect's place in a strip: [window: open / close][name: click = bypass][x: remove, with UNDO]. All that can be done
@@ -231,21 +280,22 @@ struct FXSlot: View {
                 .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass, from: u.keyFrom.isEmpty ? "" : u.keyName))
             end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
         }
-        .frame(height: 18)
-        .background(FXSlot.colour(p.fill))
-        .clipShape(RoundedRectangle(cornerRadius: 3))
-        .padding(.horizontal, 6)
+        .slotFrame(FXSlot.colour(p.fill))
     }
     /// v54: the colours a slot is painted with (the view and GET /ui take them from here). The fill is solid, so what the
     /// writing stands on is known.
     struct Paint { let fill, ink, windowFill, windowInk: [Double] }
+    private static func parts(_ c: Color) -> [Double] {
+        let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
+        return [Double(n.redComponent), Double(n.greenComponent), Double(n.blueComponent)]
+    }
+    /// a slot's own colour (not bypassed), the empty one's too
+    static func fill(_ s: Strip) -> [Double] {
+        let m = Mixer.shared
+        return SlotInk.over(parts(m.tint(s === m.masterRack ? Master.id : s.id)), parts(SkinStore.shared.skin.panelBottom), 0.75)
+    }
     static func paint(_ s: Strip, _ u: FXUnit) -> Paint {
-        func parts(_ c: Color) -> [Double] {
-            let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
-            return [Double(n.redComponent), Double(n.greenComponent), Double(n.blueComponent)]
-        }
-        let m = Mixer.shared, tint = parts(m.tint(s === m.masterRack ? Master.id : s.id))
-        let fill = u.bypass ? [0.27, 0.27, 0.27] : SlotInk.over(tint, parts(SkinStore.shared.skin.panelBottom), 0.75)
+        let fill = u.bypass ? [0.27, 0.27, 0.27] : fill(s)
         let ink = u.bypass ? [0.72, 0.72, 0.72] : SlotInk.on(fill)
         guard u.floating else { return Paint(fill: fill, ink: ink, windowFill: fill, windowInk: ink) }
         let lit = parts(K.accent)

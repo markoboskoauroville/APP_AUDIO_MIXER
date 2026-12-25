@@ -192,7 +192,20 @@ func unitTests() {
     }
 }
 
+/// v59: which channels are tried
+func layoutTests() {
+    func l(_ i: [(Int, Int)]) -> String { FXStart.layouts(i).map { "\($0.0)-\($0.1)" }.joined(separator: " ") }
+    eq(l([]), "2-2", "channels: a unit that says nothing: stereo only")
+    eq(l([(1, 1)]), "2-2 1-1", "channels: Clarity Vx Pro (m): stereo, then mono")
+    eq(l([(1, 1), (2, 2)]), "2-2", "channels: a unit that takes both runs stereo")
+    eq(l([(1, 2)]), "2-2 1-2", "channels: mono in, stereo out")
+    eq(l([(1, 2), (1, 1)]), "2-2 1-1 1-2", "channels: 1 in 1 out before 1 in 2 out")
+    eq(l([(-1, -1)]), "2-2", "channels: any n in n out"); eq(l([(-1, -2)]), "2-2", "channels: any in, any out")
+    eq(l([(1, -2)]), "2-2 1-1 1-2", "channels: one in, any out"); eq(l([(-8, -8)]), "2-2", "channels: up to eight")
+    eq(l([(6, 6)]), "2-2", "channels: neither stereo nor mono: refused as before")
+}
 func sidechainTests() {
+    layoutTests()
     keyFeedTests()
     unitTests()
 }

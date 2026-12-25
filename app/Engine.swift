@@ -59,8 +59,8 @@ final class Strip: ObservableObject, Identifiable {
     @Published var fxError = ""                 // v52: the rack (prepare); cleared by the next prepare that starts every plugin
     var rackRate: Double = 0                    // v52: the rate the plugins run at (0 = no rack); differs from `rate` when the rack converts
     var problem: String { [error, fxError].filter { !$0.isEmpty }.joined(separator: "; ") }   // the exclamation mark shows this
-    @Published var fx: [FXUnit] = []        // the rack, in order
-    @Published var removed: [Removed] = []  // v50: plugins taken out in the last eight seconds, still whole, for Undo
+    @Published var fx: [FXUnit] = [] { didSet { Mixer.shared.countRows() } }        // the rack, in order
+    @Published var removed: [Removed] = [] { didSet { Mixer.shared.countRows() } }  // v50: plugins taken out in the last eight seconds, still whole, for Undo
     var restoring = false                   // v50: its plugins are still being loaded at the start; nothing is saved meanwhile
     var rate: Double = 48000
     // v51: sample rates. inRate = the device the app plays into, outRate = the device it is heard on; converting = the bridge runs
@@ -95,7 +95,9 @@ final class Strip: ObservableObject, Identifiable {
 
 final class Mixer: ObservableObject {
     static let shared = Mixer()
-    @Published var strips: [Strip] = []
+    @Published var strips: [Strip] = [] { didSet { countRows() } }
+    @Published private(set) var rackRows = 2             // v60: the rows of the longest rack: its slots, the empty one, UNDO, + FX
+    func countRows() { let n = rackStrips.map { $0.fx.count + ($0.removed.isEmpty ? 0 : 1) + 2 }.max() ?? 2; if n != rackRows { rackRows = n } }
     @Published var outs: [OutDev] = []          // every device that can play (v16)
     @Published var defaultOut = ""              // the UID of the Mac's default output
     @Published var rateLine = ""                // v51: one plain line when a rate change was refused

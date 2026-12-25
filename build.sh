@@ -1,5 +1,5 @@
 #!/bin/sh
-# build.sh: Application Audio Mixer (Mantra).app, swiftc straight, signed "${SIGN:-Mantra Apps}". Run by the GitHub workflow only.
+# build.sh: Application Audio Mixer (Mantra).app, swiftc straight, signed "${SIGN:-Mantra Apps}". Run on this Mac (25.12.2026).
 set -e
 cd "$(dirname "$0")"
 V=$(sed -n 's/^let VERSION = \([0-9]*\)/\1/p' app/App.swift)
