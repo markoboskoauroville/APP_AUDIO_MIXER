@@ -19,6 +19,8 @@ enum Bench {
         if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
         w.orderBack(nil); Shell.shared.enforceOneTitle(); InputLevel.shared.shown(true); OutputLevel.shared.shown(true)
     }
+    /// v63: the pids a test wants scanned (POST /bench/look {pids}); they become strips, never tapped (build() holds back)
+    static var look: Set<pid_t> = []
     static func strips() {
         let m = Mixer.shared, n = UserDefaults.standard.object(forKey: "benchStrips") as? Int ?? 9
         let names = ["Google Chrome", "djay Pro", "DaVinci Resolve", "Live", "Music", "Firefox", "Speech", "QuickTime Player", "OBS Studio", "TIDAL", "Claude", "Zoom"]
@@ -103,6 +105,9 @@ enum Bench {
             let sub = mn.items.first { $0.title == "SIDECHAIN" }?.submenu
             if let t = b["sidechain"] as? String, let sub, let k = sub.items.firstIndex(where: { $0.title == t }) { sub.performActionForItem(at: k) }
             return ["ok": true, "items": mn.items.map(\.title), "sidechain": sub?.items.filter { !$0.isSeparatorItem }.map { ($0.state == .on ? "* " : "") + $0.title } ?? []]
+        case "/bench/look":
+            look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); Mixer.shared.scan()
+            return ["ok": true]
         case "/bench/feed":                                        // v56: {app, sound: on | silent | gone}
             guard let s = Mixer.shared.find(b["app"] as? String ?? "") else { return ["ok": false, "error": "no such strip"] }
             let how = b["sound"] as? String ?? "on"

@@ -94,7 +94,7 @@ final class Api {
 
     private func strip(_ s: Strip) -> [String: Any] {
         let m = Mixer.shared
-        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s),
+        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
                 "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any]).merging($0.keyJson) { a, _ in a } },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id),

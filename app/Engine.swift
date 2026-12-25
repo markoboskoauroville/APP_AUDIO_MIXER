@@ -284,27 +284,27 @@ final class Mixer: ObservableObject {
     static func ownerName(_ pid: pid_t) -> String { owner(pid).name }
     private static func procName(_ pid: pid_t) -> String {
         var buf = [CChar](repeating: 0, count: 1024)
-        return proc_name(pid, &buf, 1024) > 0 ? String(cString: buf) : "pid \(pid)"
+        return proc_name(pid, &buf, 1024) > 0 ? String(cString: buf) : ""
     }
     /// the app a sounding process belongs to: itself, or the app above its helpers (Chrome Helper -> Google Chrome)
     private static func owner(_ pid: pid_t) -> (id: String, name: String, icon: NSImage?) {
         var p = pid
         for _ in 0..<6 {
             if let a = NSRunningApplication(processIdentifier: p), a.activationPolicy != .prohibited || p == pid,
+               !Naming.interpreter(a.executableURL?.lastPathComponent ?? ""),         // v63: Python.app is not a name
                let n = a.localizedName, a.bundleURL?.pathExtension == "app", !(a.bundleURL?.path.contains(".app/Contents/") ?? false) {
                 return (a.bundleIdentifier ?? n, n, a.icon)
             }
             let up = parent(p); if up <= 1 { break }; p = up
         }
-        let n = procName(pid)
-        return (n, n, nil)
+        return Naming.of(pid, proc: procName(pid))
     }
 
     /// no strip has sounded for ten seconds: a restart (an update) cuts nobody's music
     var silent: Bool { !strips.contains { Date().timeIntervalSince($0.lastSound) < 10 } }
 
     func scan() {
-        if Bench.on { Bench.outs(); return }            // v57: the bench never looks at a real app (until v56 POST /set {out} brought them in and tapped them)
+        if Bench.on && Bench.look.isEmpty { Bench.outs(); return }            // v57: the bench never looks at a real app (until v56 POST /set {out} brought them in and tapped them)
         let me = getpid()
         let rival = NSWorkspace.shared.runningApplications.compactMap { Self.rivals[$0.bundleIdentifier ?? ""] }.first
         let c = rival.map { "\($0) is running. It is a per-app mixer too: two mixers double the sound. Quit \($0) and this mixer takes over; until then it holds no taps." } ?? ""
@@ -312,7 +312,7 @@ final class Mixer: ObservableObject {
         if rival != nil { for s in strips where s.tapID != kAudioObjectUnknown { teardown(s); s.builtFor = [] }; return }
         var groups: [String: (name: String, icon: NSImage?, objs: [AudioObjectID], pids: [pid_t], running: Bool)] = [:]
         for o in Self.processObjects() {
-            guard let pid = Self.sys(o, kAudioProcessPropertyPID, pid_t(0)), pid != me, pid > 0 else { continue }
+            guard let pid = Self.sys(o, kAudioProcessPropertyPID, pid_t(0)), pid != me, pid > 0, !Bench.on || Bench.look.contains(pid) else { continue }
             if Self.routers.contains(Self.procName(pid)) { continue }      // a router daemon is never a strip
             let out = (Self.sys(o, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0
             let own = Self.owner(pid)
@@ -332,7 +332,7 @@ final class Mixer: ObservableObject {
             var s = strips.first { $0.id == id }
             if s == nil {
                 let back = !restored && shown.contains(id)
-                guard g.running || back else { continue }        // a strip appears when the app first makes sound
+                guard g.running || back || Bench.on else { continue }        // a strip appears when the app first makes sound
                 let st = Strip(id: id, name: g.name, icon: g.icon, db: UserDefaults.standard.object(forKey: "db." + id) as? Float ?? 0)
                 if back { st.lastSound = Date() }                 // the ten minutes before it goes count from now
                 strips.append(st); s = st; changed = true; restoreRack(st)
@@ -346,7 +346,7 @@ final class Mixer: ObservableObject {
             if !strip.rateApplied { strip.rateApplied = true; applyChannelRate(strip, out) }
             if objs != strip.builtFor || want != strip.builtOut || ratesMoved(strip, out, want) { teardown(strip); strip.objects = objs; build(strip, want) }
         }
-        for s in strips where groups[s.id] == nil {
+        for s in strips where groups[s.id] == nil && !Bench.on {
             if s.sounding { s.sounding = false }
             if s.tapID != kAudioObjectUnknown { teardown(s) }
             if Date().timeIntervalSince(s.lastSound) > 600 { s.fx.forEach { PluginWindows.shared.close($0) }; strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes
