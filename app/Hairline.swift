@@ -5,11 +5,12 @@
 // coloured by level (green, orange above -12 dB, red above -3 dB), smoothed over about 70 ms, and a 2 pt peak hold that
 // falls 0.6 dB every 60 ms. Floor -54 dB, as in TTT.
 //
-// The input meter listens to the Mac's default input with AVAudioEngine only while the header is on screen. That needs the
+// The input meter listens to the Mac's default input with AVAudioEngine only while the window is shown. That needs the
 // Microphone permission (asked once), and macOS shows its orange microphone dot while it listens; with the window closed
 // nothing listens. The output meter needs nothing new: it is MASTER's meter (the loudest app after its fader).
 import SwiftUI
 import AVFoundation
+import Combine
 
 enum HairlineScale {
     static let floor: Float = -54
@@ -69,33 +70,45 @@ struct HairlineView: View {
     }
 }
 
-/// the Mac's default input, listened to while someone looks at it
+/// the Mac's default input, listened to while the mixer's window is shown.
+/// v62 (AAM-X1): it belongs to the WINDOW (Shell shows and hides it), never to a view. The header has three layouts in a ViewThatFits and
+/// a resize swaps them: until v61 each swap let the microphone go and took it again on the main thread, and the mixer hung. The engine is
+/// opened and closed on a queue of its own; the main thread never waits for it.
 final class InputLevel {
     static let shared = InputLevel()
     let meter = HairlineMeter()
-    private var engine: AVAudioEngine?
-    private var users = 0
-    private var device = ""
-    private var observer: NSObjectProtocol?
+    private let q = DispatchQueue(label: "aam.input-level", qos: .utility)
+    private var shown = false, watch: AnyCancellable?                                   // main thread
+    private var want = false, engine: AVAudioEngine?, observer: NSObjectProtocol?, benchEar = false      // on q
+    private let lock = NSLock()
+    private var listens = 0, ends = 0, onMain = 0, listening = false                     // under the lock
+    /// how often the microphone was taken and let go, and how often on the main thread (GET /status `input_level`)
+    var json: [String: Any] { lock.lock(); defer { lock.unlock() }; return ["listens": listens, "ends": ends, "on_main": onMain, "listening": listening] }
+    private func note(_ on: Bool, opened: Int = 0, closed: Int = 0) {
+        lock.lock(); listens += opened; ends += closed; listening = on; if Thread.isMainThread { onMain += 1 }; lock.unlock()
+    }
 
-    func appear() { users += 1; if users == 1 { begin() } }
-    func disappear() { users = max(0, users - 1); if users == 0 { end() } }
-    /// v50: the window put away or shown again
-    func shown(_ on: Bool) { guard users > 0 else { return }; if on { if engine == nil { begin() } } else { end(keepUsers: true) } }
-    /// the default input changed: listen to the new one
-    func deviceChanged(_ uid: String) { guard uid != device else { return }; device = uid; if users > 0 { end(keepUsers: true); begin() } }
+    /// the window shown or put away
+    func shown(_ on: Bool) {
+        guard on != shown else { return }
+        shown = on
+        if on { meter.start() } else { meter.stop() }
+        if watch == nil { watch = Inputs.shared.$def.removeDuplicates().dropFirst().sink { [weak self] _ in self?.again() } }      // another default input: listen to that one
+        q.async { self.want = on; if on { self.open() } else { self.close() } }
+    }
+    private func again() { q.async { guard self.want else { return }; self.close(); self.open() } }
 
-    private func begin() {
-        if Bench.on { return }
-        meter.start()
+    private func open() {
+        dispatchPrecondition(condition: .onQueue(q))
+        guard want, engine == nil, !benchEar else { return }
+        if Bench.on { note(true, opened: 1); benchEar = true; Thread.sleep(forTimeInterval: Bench.earOpens); return }      // no microphone on the bench: a stand-in that blocks as CoreAudio does
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: listen()
-        case .notDetermined: AVCaptureDevice.requestAccess(for: .audio) { ok in DispatchQueue.main.async { if ok && self.users > 0 { self.listen() } } }
+        case .notDetermined: AVCaptureDevice.requestAccess(for: .audio) { ok in if ok { self.q.async { self.open() } } }
         default: break        // refused: the line stays empty; System Settings > Privacy > Microphone turns it on
         }
     }
     private func listen() {
-        guard engine == nil else { return }
         let e = AVAudioEngine(); let input = e.inputNode
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.channelCount > 0, fmt.sampleRate > 0 else { return }
@@ -104,29 +117,33 @@ final class InputLevel {
             var p: Float = 0
             for c in 0 ..< Int(buf.format.channelCount) { let d = ch[c]; for i in 0 ..< Int(buf.frameLength) { p = max(p, abs(d[i])) } }
             let db = HairlineScale.db(fromAmplitude: p)
-            DispatchQueue.main.async { self?.meter.feed(db: db) }
+            DispatchQueue.main.async { if let self, self.shown { self.meter.feed(db: db) } }
         }
-        do { try e.start(); engine = e } catch { input.removeTap(onBus: 0) }
-        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: .main) { [weak self] _ in
-            guard let self, self.users > 0 else { return }
-            self.end(keepUsers: true); self.begin()
+        do { try e.start() } catch { input.removeTap(onBus: 0); return }
+        engine = e; note(true, opened: 1)
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: e, queue: nil) { [weak self, weak e] _ in
+            guard let self else { return }
+            self.q.async { if let e, e === self.engine { self.close(); self.open() } }      // only the engine that is open now
         }
     }
-    private func end(keepUsers: Bool = false) {
+    private func close() {
+        dispatchPrecondition(condition: .onQueue(q))
         if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
+        guard engine != nil || benchEar else { return }
+        if benchEar { benchEar = false; Thread.sleep(forTimeInterval: Bench.earCloses) }
         if let e = engine { e.inputNode.removeTap(onBus: 0); e.stop(); engine = nil }
-        meter.stop()
+        note(false, closed: 1)
     }
 }
 
-/// the output: MASTER's meter (0...1 over -60...0 dB) brought to the same scale
+/// the output: MASTER's meter (0...1 over -60...0 dB) brought to the same scale; it runs while the window is shown (v62)
 final class OutputLevel {
     static let shared = OutputLevel()
     let meter = HairlineMeter()
-    private var users = 0
     private var timer: Timer?
-    func appear() {
-        users += 1; guard users == 1 else { return }
+    func shown(_ on: Bool) {
+        guard on != (timer != nil) else { return }
+        guard on else { timer?.invalidate(); timer = nil; meter.stop(); return }
         meter.start()
         let t = Timer(timeInterval: 0.04, repeats: true) { [weak self] _ in
             let v = max(Master.shared.meterL, Master.shared.meterR)
@@ -134,5 +151,4 @@ final class OutputLevel {
         }
         RunLoop.main.add(t, forMode: .common); timer = t
     }
-    func disappear() { users = max(0, users - 1); if users == 0 { timer?.invalidate(); timer = nil; meter.stop() } }
 }

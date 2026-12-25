@@ -9,13 +9,15 @@ final class BenchWindow: NSWindow { override var isKeyWindow: Bool { true }; ove
 
 enum Bench {
     static let on = CommandLine.arguments.contains("--bench")
+    /// v62: how long the stand-in for the microphone engine blocks its caller (AVAudioEngine did it inside the hang of 25.12.2026)
+    static let earOpens = 0.1, earCloses = 0.04
     static func launch() {
         NSApp.setActivationPolicy(.accessory)
         Selection.shared.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
     }
     static func window(_ w: NSWindow) {
         if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
-        w.orderBack(nil); Shell.shared.enforceOneTitle()
+        w.orderBack(nil); Shell.shared.enforceOneTitle(); InputLevel.shared.shown(true); OutputLevel.shared.shown(true)
     }
     static func strips() {
         let m = Mixer.shared, n = UserDefaults.standard.object(forKey: "benchStrips") as? Int ?? 9

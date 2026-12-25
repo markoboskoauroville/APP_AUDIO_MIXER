@@ -132,7 +132,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
         guard let w = window else { return }
         Shell.keepFrame(w); keepOpen(false)
         w.orderOut(nil)
-        InputLevel.shared.shown(false)                                 // nobody looks at the meter: the microphone is let go
+        InputLevel.shared.shown(false); OutputLevel.shared.shown(false)                                 // nobody looks at the meter: the microphone is let go
         if !Bench.on { NSApp.setActivationPolicy(.accessory) }
     }
 
@@ -145,7 +145,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
 
     func showWindow() {
         let w = makeWindow()
-        keepOpen(true); InputLevel.shared.shown(true)
+        keepOpen(true); InputLevel.shared.shown(true); OutputLevel.shared.shown(true)
         if Bench.on { w.orderBack(nil); return }
         w.level = onTop ? .floating : .normal
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
