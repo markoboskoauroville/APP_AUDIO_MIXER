@@ -89,6 +89,9 @@ enum Bench {
             let f = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: num("w"), height: num("h")))
             w.setFrame(NSRect(x: w.frame.minX, y: w.frame.maxY - f.height, width: f.width, height: f.height), display: true)
             return ["ok": true, "content": NSStringFromSize(w.contentRect(forFrameRect: w.frame).size)]
+        case "/bench/press":                                       // v61: {name: a button's title or identifier, win?: pop}
+            let n = b["name"] as? String ?? ""
+            return ["ok": DrawnButtons.of(w, press: n).contains { $0["id"] as? String == n || $0["title"] as? String == n }]
         case "/bench/click":
             for k in 1...max(1, Int(num("count", 1))) { event(.leftMouseDown, p, w, k); event(.leftMouseUp, p, w, k) }
             return ["ok": true, "view": cv.hitTest(cv.superview?.convert(p, from: nil) ?? p).map { String(describing: type(of: $0)) } ?? ""]

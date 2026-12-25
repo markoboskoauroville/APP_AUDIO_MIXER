@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 60
+let VERSION = 61
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -298,11 +298,10 @@ struct Root: View {
             DefaultRateMenu()                  // v51: the rate of the Mac's output
         }.fixedSize()
     }
-    var actions: some View {
-        HStack(spacing: 12) {
-            Button("Close other audio processing…") { ProcessingWindow.shared.show() }.controlSize(.small).help("Lists the other apps and helpers that process sound; tick the ones to close")
-            Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
-        }.fixedSize()
+    /// v61 (Marko, 25.12.2026: "I do not want to see that in my UI, front UI, only hidden in the settings"): under the gear
+    @ViewBuilder var actions: some View {
+        Button("Close other audio processing…") { ProcessingWindow.shared.show() }.controlSize(.small).help("Lists the other apps and helpers that process sound; tick the ones to close")
+        Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
     }
     var icons: some View {
         HStack(spacing: 8) {
@@ -310,7 +309,7 @@ struct Root: View {
                      help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { m.drawerOpen.toggle() }
             TopButton()
             SkinButton()
-            GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) }; Divider(); RateHelper() }.pressHover()
+            GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) }; Divider(); actions; Divider(); RateHelper() }.pressHover()
             QuitX().pressHover()
         }.fixedSize()
     }
@@ -319,15 +318,14 @@ struct Root: View {
             // v18: the header never cuts a word. One row when the width allows, else two, else three (in the 640 pt panel of
             // the menu bar v17 showed "AA M", "Duc k dep th" and two buttons as "…").
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { title; Spacer(minLength: 8); levels; actions; icons }
+                HStack(spacing: 12) { title; Spacer(minLength: 8); levels; icons }
                 VStack(spacing: 6) {
                     HStack(spacing: 12) { title; Spacer(minLength: 8); icons }
-                    HStack(spacing: 12) { levels; Spacer(minLength: 8); actions }
+                    HStack(spacing: 12) { levels; Spacer(minLength: 0) }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 12) { title; Spacer(minLength: 8); icons }
                     HStack(spacing: 12) { levels; Spacer(minLength: 0) }
-                    HStack(spacing: 12) { actions; Spacer(minLength: 0) }
                 }
             }.padding(.horizontal, 12).padding(.vertical, 7)
             if !m.rivalConflict.isEmpty { Text(m.rivalConflict).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading) }

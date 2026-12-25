@@ -122,7 +122,10 @@ final class Api {
             return ["name": u.short, "open": u.open, "loaded": c.guest != nil, "frame": NSStringFromRect(c.frame), "in_window": NSStringFromRect(c.convert(c.bounds, to: nil)), "stripe": Double(c.spot.stripe), "plugin": NSStringFromSize(u.viewSize),
                     "view": c.guest.map { NSStringFromRect($0.frame) } ?? "", "pane_hidden": c.pane.isHidden, "side_bar": bar(c.pane, up: false)]
         }
-        return ["window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
+        let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop)],   // v61
+                "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
+                "window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
                 "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards, "windows": PluginWindows.shared.json, "chooser": ChooserModel.live?.json ?? [:] as [String: Any],
                 "racks": m.rackStrips.map(RackSizes.json),
                 "slots": m.rackStrips.flatMap { s in s.fx.map { u -> [String: Any] in
@@ -146,7 +149,9 @@ final class Api {
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
                          "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
-                         "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the open plug-in chooser: typed, rows, marked (v58)",
+                         "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the open plug-in chooser: typed, rows, marked (v58), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
+                         "GET /processing": "what else is processing the sound right now",
+                         "POST /processing/window": "open the list of other audio processing, to pick what to close (the button under the gear)",
                          "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state, permission text, window {shown, top}, master, e16",
