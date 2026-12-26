@@ -62,7 +62,9 @@ def windows(want): return until(lambda: len(ui()['windows']) == want)
 def snap():
     n = len(fx()[0]['snapshots']); do('snapshot'); return until(lambda: len(fx()[0]['snapshots']) == n + 1 and fx()[0]['snapshot'] in fx()[0]['snapshots'])
 def recall():
-    a = fx()[0]['snapshot']; do('snapshot'); b = fx()[0]['snapshot']; do('recall', name=a); return a and b != a and until(lambda: fx()[0]['snapshot'] == a)
+    a = fx()[0]['snapshot']; do('snapshot'); b = fx()[0]['snapshot']; rack = app()['fx']
+    bad = all(do('recall', name=n).get('ok') is False for n in ('nobody', b.swapcase())); time.sleep(1); bad = bad and app()['fx'] == rack and not snapfile('nobody')
+    do('recall', name=a); return bool(a) and b != a and bad and until(lambda: fx()[0]['snapshot'] == a)
 def key():
     post('/fx', app=A, add='AUDynamicsProcessor'); time.sleep(1)
     i = next((k for k, f in enumerate(fx()) if f['sidechain_able']), None)

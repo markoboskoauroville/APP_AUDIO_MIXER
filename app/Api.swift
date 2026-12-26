@@ -382,7 +382,11 @@ final class Api {
                 if act == "remove" { m.removeEffect(s, u) } else if act == "bypass" { m.toggleBypass(s, u) } else if act == "open" { m.openEffect(s, u) }
                 else if act == "window" { PluginWindows.shared.open(s, u) } else if act == "close" { PluginWindows.shared.close(u) }
                 else if act == "toggle" { m.toggleOpen(s, u) } else if act == "up" || act == "down" { m.moveEffect(s, u, by: act == "up" ? -1 : 1) }
-                else if act == "snapshot" { m.takeSnapshot(u) } else if act == "recall", let n = r.body["name"] as? String { m.recallPreset(u, n) }
+                else if act == "snapshot" { m.takeSnapshot(u) } else if act == "recall", let n = r.body["name"] as? String {
+                    m.loadPresetNames(u)                    // v76: a name that is not there is refused before anything is touched
+                    guard u.presetNames.contains(n) else { return fail("no such snapshot: \(n)", 404) }
+                    guard m.recallPreset(u, n) else { return fail(u.note, 409) }
+                }
                 else { return fail("do: window, close, place (with x, y, minimized), open, toggle, bypass, remove, up, down, snapshot, recall (with name), sidechain (with from)") }
             }
             if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
