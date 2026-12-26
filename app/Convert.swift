@@ -26,7 +26,8 @@ final class RateBridge {
     private var gate = Underrun()
     private var proc: AudioDeviceIOProcID?
     private let q = DispatchQueue(label: "mixer.bridge", qos: .userInteractive)
-    let target: Int
+    var target: Int               // v71: follows the block (a plain number: the audio thread reads it, the main thread writes it)
+    var refit = false                          // v71: set on the main thread at a change of the block: the reader brings the ring to the new target
     // counters read by the screen (plain numbers, each written by one thread)
     private(set) var dryCount = 0
     private(set) var adjNow = 0.0
@@ -35,11 +36,11 @@ final class RateBridge {
     let ratioRefused = false                   // kept for the API: there is no ratio change on Apple's converter any more
     var adjPPM: Double { adjNow * 1e6 }
     var fill: Int { ring.fill }
-    let inBlock: Double
+    var inBlock: Double                        // both are changed by Latency.swift only
     init?(inRate: Double, outRate: Double, outDev: AudioObjectID, inBlock: Double) {
         guard inRate > 0, outRate > 0, outDev != kAudioObjectUnknown else { return nil }
         self.inRate = inRate; self.outRate = outRate; self.outDev = outDev; self.inBlock = inBlock
-        target = Int(inRate * 0.020)
+        target = Self.wait(inRate, outRate, inBlock, DevRate.block(outDev))
         ring = FrameRing(capacity: Int(inRate * 0.2))
         guard let ch = RateChain(ring: ring, inRate: inRate, outRate: outRate) else { return nil }
         chain = ch
@@ -48,6 +49,11 @@ final class RateBridge {
     }
     deinit { stop(); outScratch.deallocate(); capScratch.deallocate() }
 
+    /// v71: how full the ring is kept: 20 ms as always, and for blocks above 512 one block of each side and a quarter on top, or it would run dry
+    static func wait(_ inRate: Double, _ outRate: Double, _ inBlock: Double, _ outBlock: Double) -> Int {
+        let base = Int(inRate * 0.020)
+        return max(inBlock, outBlock) <= 512 ? base : max(base, Int(1.25 * (inBlock + outBlock * inRate / outRate)))
+    }
     /// the delay this path adds, in milliseconds
     var delayMs: Double {
         Rates.delayMs(fillFrames: Double(max(fill, target)), inRate: inRate, inBlock: inBlock, outBlock: DevRate.block(outDev), outRate: outRate,
@@ -85,12 +91,17 @@ final class RateBridge {
         var got = 0
         let ok = frames <= RateChain.maxBlock
         if ok {
+            if refit {                          // too full: the oldest goes; too empty: silence until the target is there; then the usual fade in
+                refit = false
+                while ring.fill > target { if ring.read(outScratch, frames: min(ring.fill - target, RateChain.maxBlock)) == 0 { break } }
+                chain.reset(); gate = Underrun(); pi = DriftPI()
+            }
             let dt = Double(frames) / outRate
             let adj = pi.update(fill: Double(ring.fill), target: Double(target), rate: inRate, dt: dt)
             adjNow = adj
             if gate.play(fill: ring.fill, need: chain.ringNeed(frames: frames, adj: adj), target: target) {
                 got = chain.render(frames: frames, adj: adj, out: outScratch)
-                if got < frames { gate.ranDry(); chain.reset(); dryCount = gate.count }
+                if got < frames { gate.ranDry(); chain.reset(); dryCount += 1 }
             }
             gate.shape(outScratch, got: got, want: frames)
         }

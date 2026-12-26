@@ -68,6 +68,8 @@ final class MasterBus {
 
     /// v68: MASTER's fader (the Mac's volume) as its rack sees it when it stands after the fader; main thread, at every move
     func follow() { rack.dsp.place.fader = Place.master(db: Master.shared.dbValue(), settable: Master.shared.settable) }
+    /// v71: the latency setting, on the device the bus plays on (this app's own block there)
+    func follow(block: UInt32) { if running { rack.dsp.watch.fresh = true; Latency.give(dev, block); for s in Mixer.shared.strips where s.dsp.feed != nil { s.feed.fresh = true } } }
     /// at the start: MASTER's rack as it was, at the rate of the Mac's output
     func boot() {
         let r = DevRate.rate(uid: Mixer.defaultOutputUID()); if r > 0 { rack.rate = r }
@@ -95,8 +97,10 @@ final class MasterBus {
         let r = DevRate.rate(d)
         if r > 0, abs(r - rack.rate) >= 0.5 { rack.rate = r; Mixer.shared.prepare(rack) }
         follow(); rack.dsp.place.step = 1 / Float(max(rack.rate, 8000) * 0.05); rack.dsp.place.settle()
+        Latency.give(d, Latency.shared.want); rack.dsp.watch.fresh = true
+        let watch = rack.dsp.watch, hz = rack.rate
         var p: AudioDeviceIOProcID?
-        var st = AudioDeviceCreateIOProcIDWithBlock(&p, d, q) { [unowned self] _, _, _, outData, _ in self.render(outData) }
+        var st = AudioDeviceCreateIOProcIDWithBlock(&p, d, q) { [unowned self] _, _, _, outData, outTime in watch.begin(outTime, outData); self.render(outData); watch.end(hz) }
         guard st == noErr, let pp = p else { rack.fxError = "MASTER bus: no IOProc (\(st))"; return }
         st = AudioDeviceStart(d, pp)
         guard st == noErr else { AudioDeviceDestroyIOProcID(d, pp); rack.fxError = "MASTER bus would not start (\(st))"; return }

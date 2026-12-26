@@ -12,6 +12,15 @@ enum Bench {
     static let on = CommandLine.arguments.contains("--bench")
     /// v62: how long the stand-in for the microphone engine blocks its caller (AVAudioEngine did it inside the hang of 25.12.2026)
     static let earOpens = 0.1, earCloses = 0.04
+    /// v71: the bench never reads or writes the mixer's own preferences, also when a test runs it under the mixer's own id (the only one macOS
+    /// lets tap): every UserDefaults.standard of this process is then the bench's own domain. Called before anything else (App.init).
+    static let domain = "community.auroville.appaudiomixer.bench"
+    static func ownPreferences() {
+        guard on, Bundle.main.bundleIdentifier != domain, let own = UserDefaults(suiteName: domain),
+              let m = class_getClassMethod(UserDefaults.self, #selector(getter: UserDefaults.standard)) else { return }
+        let give: @convention(block) (AnyObject) -> UserDefaults = { _ in own }
+        method_setImplementation(m, imp_implementationWithBlock(give))
+    }
     static func launch() {
         NSApp.setActivationPolicy(.accessory)
         Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
@@ -22,6 +31,8 @@ enum Bench {
     }
     /// v63: the pids a test wants scanned (POST /bench/look {pids}); they become strips, never tapped (build() holds back)
     static var look: Set<pid_t> = []
+    /// v71: POST /bench/live: the looked-at processes are really tapped, on real devices (tests/latency); the invented sine then stands still
+    static var real = false
     static func strips() {
         let m = Mixer.shared, n = UserDefaults.standard.object(forKey: "benchStrips") as? Int ?? 9
         let names = ["Google Chrome", "djay Pro", "DaVinci Resolve", "Live", "Music", "Firefox", "Speech", "QuickTime Player", "OBS Studio", "TIDAL", "Claude", "Zoom"]
@@ -60,6 +71,7 @@ enum Bench {
     }
     private static let tapped = list(), played = list()
     private static func turn() {
+        if real { return }
         let now = CACurrentMediaTime(); if before > 0 { longest = max(longest, now - before) }; before = now
         blocks += 1
         for s in Mixer.shared.strips {
@@ -145,6 +157,16 @@ enum Bench {
         case "/bench/look":
             look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); Mixer.shared.scan()
             return ["ok": true]
+        case "/bench/live":                                        // v71: {pids, out: device uid, frames?: a block that is no setting, stall_ms?}
+            if let ms = b["stall_ms"] as? NSNumber { IOWatch.stall = ms.uint32Value * 1000; return ["ok": true] }
+            let m = Mixer.shared
+            if let f = b["frames"] as? NSNumber { Latency.shared.trial = f.uint32Value }
+            if let u = b["out"] as? String {
+                real = true; look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); m.scan()
+                for s in m.strips where s.outUID != u && !s.objects.isEmpty { m.setOut(s, uid: u) }
+            }
+            Latency.shared.apply()
+            return ["ok": !m.strips.isEmpty, "error": m.strips.first?.error ?? "no strip", "block": m.strips.map { DevRate.block($0.aggID) }]
         case "/bench/feed":                                        // v56: {app, sound: on | silent | gone}
             guard let s = Mixer.shared.find(b["app"] as? String ?? "") else { return ["ok": false, "error": "no such strip"] }
             let how = b["sound"] as? String ?? "on"

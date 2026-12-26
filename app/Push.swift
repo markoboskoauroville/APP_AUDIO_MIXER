@@ -118,7 +118,7 @@ final class Push {
     }
     private func rest() -> [String: Any] {
         let m = Mixer.shared
-        return ["v": VERSION, "duck_db": Push.r2(m.duckDb), "default": m.defaultOut, "outputs": m.outs.map { ["uid": $0.uid, "name": $0.name] }]
+        return ["v": VERSION, "duck_db": Push.r2(m.duckDb), "latency": Latency.shared.mode.rawValue, "default": m.defaultOut, "outputs": m.outs.map { ["uid": $0.uid, "name": $0.name] }]
     }
     private func stateData() -> Data {
         var o = rest(); o["t"] = "state"; o["strips"] = Mixer.shared.strips.map(strip); o["master"] = master()

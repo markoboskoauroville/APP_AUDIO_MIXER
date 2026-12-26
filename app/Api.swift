@@ -124,6 +124,7 @@ final class Api {
         }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop)],   // v61
+                "latency": Latency.shared.drawn,                                                                   // v71
                 "front": StripMenu.drawn(), "menu": Bench.menu, "menu_more": Bench.menuMore,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
                 "window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
@@ -145,6 +146,8 @@ final class Api {
                          "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51)",
                          "POST /rate": "{device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
+                         "GET /latency": "the latency setting (v71): mode, the block in frames, the blocks of the three modes; since the last change or reset: dropouts (blocks that never came), late (blocks that took longer than they last), busiest (the largest share of a block the work took, 1 = all of it), per strip too",
+                         "POST /latency": "{mode?: low | mid | high, reset?: true}  the block changes under the running sound, racks stay; reset = the counters to 0 (v71)",
                          "GET /hidden": "the ids of the strips hidden from the window (hidden is not muted), and whether they are shown now (v64)",
                          "POST /hidden": "{app: name or id, hide: bool}  hide or unhide one strip; {show: bool}  show or hide the hidden ones (v64)",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
@@ -187,7 +190,7 @@ final class Api {
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
-                         "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json, "input_level": InputLevel.shared.json,
+                         "latency": Latency.shared.short, "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json, "input_level": InputLevel.shared.json,
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit, "menus": StripMenu.opened],
                          "hidden": ["shown": m.showHidden, "ids": m.hidden.sorted()] as [String: Any]])
         case ("POST", "/master"):
@@ -267,6 +270,13 @@ final class Api {
                 else if let d = Outs.find(o, in: m.outs) { m.setOut(s, uid: d.uid) } else { return fail("no such output; GET /outputs lists them", 404) }
             }
             return json(["ok": true, "app": strip(s)])
+        case ("GET", "/latency"): return json(Latency.shared.json)
+        case ("POST", "/latency"):                                  // v71
+            let want = (r.body["mode"] as? String).flatMap { LatencyMode(rawValue: $0.lowercased()) }, reset = r.body["reset"] as? Bool == true
+            guard want != nil || (r.body["mode"] == nil && reset) else { return fail("mode: low, mid or high; reset: true") }
+            if let want { Latency.shared.choose(want) }
+            if reset { Latency.shared.zero() }
+            return json(Latency.shared.json)
         case ("GET", "/hidden"), ("POST", "/hidden"):
             if r.method == "POST" {
                 guard r.body["app"] != nil || r.body["show"] is Bool else { return fail("app and hide, or show") }

@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 70
+let VERSION = 71
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -284,7 +284,7 @@ struct Root: View {
             }
             .padding(.horizontal, 4).padding(.vertical, 3)
             .overlay(DragOut(tip: "\(APP_NAME). Drag to move the window."))
-            VersionButton()
+            HStack(spacing: 4) { VersionButton(); LatencySwitch() }     // v71
             if m.duckDb < 0 { Text("DUCK \(Int(m.duckDb)) dB").font(K.val(15)).tracking(0.5).foregroundStyle(K.accent2) }
         }.fixedSize()
     }
@@ -325,9 +325,10 @@ struct Root: View {
                     HStack(spacing: 12) { title; Spacer(minLength: 8); icons }
                     HStack(spacing: 12) { levels; Spacer(minLength: 0) }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) { title; Spacer(minLength: 8); icons }
-                    HStack(spacing: 12) { levels; Spacer(minLength: 0) }
+                VStack(alignment: .leading, spacing: 6) {             // v71: with Low / Mid / High the narrowest window needs a row for the icons
+                    HStack(spacing: 12) { title; Spacer(minLength: 0) }
+                    HStack(spacing: 12) { Spacer(minLength: 0); icons }
+                    levels.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)      // wider than the window: it runs out on the right only
                 }
             }.padding(.horizontal, 12).padding(.vertical, 7)
             if !m.rivalConflict.isEmpty { Text(m.rivalConflict).font(.system(size: 12)).foregroundStyle(K.hot).padding(8).frame(maxWidth: .infinity, alignment: .leading) }
@@ -409,6 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main struct AppAudioMixer: App {
+    init() { Bench.ownPreferences() }       // v71: before the first preference is read
     @NSApplicationDelegateAdaptor(AppDelegate.self) var d
     // v17: no SwiftUI window; the one window is Shell's
     // v20: the Settings scene's own "Settings…" (⌘,) opened an empty window; it now opens the mixer's window, whose gear holds

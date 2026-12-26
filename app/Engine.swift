@@ -33,6 +33,7 @@ final class DSP {
     // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
     var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
     var rawPeak: Float = 0
+    let watch = IOWatch()          // v71: dropouts and load of its audio callback (Latency.swift)
     var clips = 0                  // v33: buffers whose gain-boosted samples went past full scale (the limiter held them)
     /// v29: the input buffers that belong to the OUTPUT device, before the tap's own. An aggregate built on a device that also
     /// has inputs (BlackHole 2ch, Mantra VirtualCam, ZoomAudioDevice) hands the IOProc that device's input first and the tap
@@ -330,7 +331,7 @@ final class Mixer: ObservableObject {
         var groups: [String: (name: String, icon: NSImage?, objs: [AudioObjectID], pids: [pid_t], running: Bool)] = [:]
         for o in Self.processObjects() {
             guard let pid = Self.sys(o, kAudioProcessPropertyPID, pid_t(0)), pid != me, pid > 0, !Bench.on || Bench.look.contains(pid) else { continue }
-            if Self.routers.contains(Self.procName(pid)) { continue }      // a router daemon is never a strip
+            if Self.routers.contains(Self.procName(pid)), !Bench.on { continue }      // a router daemon is never a strip
             let out = (Self.sys(o, kAudioProcessPropertyIsRunningOutput, UInt32(0)) ?? 0) != 0
             let own = Self.owner(pid)
             var g = groups[own.id] ?? (own.name, own.icon, [], [], false)
@@ -366,7 +367,7 @@ final class Mixer: ObservableObject {
         for s in strips where groups[s.id] == nil && !Bench.on {
             if s.sounding { s.sounding = false }
             if s.tapID != kAudioObjectUnknown { teardown(s) }
-            if s.test || Date().timeIntervalSince(s.lastSound) > 600 { s.fx.forEach { PluginWindows.shared.close($0) }; strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes; a test player at once
+            if s.test || Date().timeIntervalSince(s.lastSound) > 600 { Latency.shared.left(s); s.fx.forEach { PluginWindows.shared.close($0) }; strips.removeAll { $0.id == s.id }; changed = true }      // gone for ten minutes; a test player at once
         }
         // v14: every app keeps its place (and so its E16 knob) for good: a new app goes to the end, nothing shifts when
         // another app starts or stops sounding. Until v13 the strips were sorted by name, so a new app pushed the others
@@ -394,7 +395,7 @@ final class Mixer: ObservableObject {
 
     // MARK: the tap of one app
     private func build(_ s: Strip, _ uid: String) {
-        guard !Bench.on, !uid.isEmpty, !s.objects.isEmpty else { return }
+        guard !Bench.on || Bench.real, !uid.isEmpty, !s.objects.isEmpty else { return }
         // v51: the app plays into the device its process objects name (rate IN); this strip is heard on `uid` (rate OUT). Same rate, or the
         // same device: today's path, untouched. Else the tap runs on the device the app plays into and a bridge converts.
         let inUID = s.inUID.isEmpty ? Self.defaultOutputUID() : s.inUID      // v51: read from the app's own process objects (playsInto), not the Mac's default
@@ -417,6 +418,7 @@ final class Mixer: ObservableObject {
         st = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &a)
         guard st == noErr, a != kAudioObjectUnknown else { fail(s, "device refused (\(st))"); return }
         s.aggID = a
+        Latency.give(a, Latency.shared.want); s.dsp.watch.fresh = true      // v71
         var rate = Float64(48000), rsz = UInt32(MemoryLayout<Float64>.size)
         var ra = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         if AudioObjectGetPropertyData(a, &ra, 0, nil, &rsz, &rate) != noErr || rate <= 0 { rate = 48000 }
@@ -426,6 +428,7 @@ final class Mixer: ObservableObject {
         apply(); d.place.step = 1 / Float(rate * 0.05); d.place.settle()
         var br: RateBridge?
         if !direct {
+            Latency.give(Self.device(uid: uid), Latency.shared.want)
             br = RateBridge(inRate: rate, outRate: outR, outDev: Self.device(uid: uid), inBlock: DevRate.block(a))
             guard let b = br else { fail(s, "no converter (\(Rates.label(rate)) to \(Rates.label(outR)))"); return }
             let bs = b.start()
@@ -434,7 +437,9 @@ final class Mixer: ObservableObject {
         }
         let bridge = br
         var p: AudioDeviceIOProcID?
-        st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, _ in
+        let hz = rate
+        st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, outTime in
+            d.watch.begin(outTime, outData); defer { d.watch.end(hz) }
             let c = d.chain
             if let c = c { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
             if let k = d.key { KeyTap.write(k, c, inData, outData, skip: d.inSkip) }
