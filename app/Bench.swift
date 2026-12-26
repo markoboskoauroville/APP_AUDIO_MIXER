@@ -40,6 +40,7 @@ enum Bench {
         let dir = NSHomeDirectory() + "/Library/Application Support/Application Audio Mixer BENCH"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         E16Owner.file = dir + "/e16-owner.json"; E16Owner.quiet = true
+        E16Light.file = dir + "/e16-light.json"; E16Light.shared.load()
         E16Hub.shared.start(app: APP_NAME)
     }
     /// v63: the pids a test wants scanned (POST /bench/look {pids}); they become strips, never tapped (build() holds back)
@@ -171,6 +172,7 @@ enum Bench {
             rivals = (b["names"] as? [String] ?? []).filter { $0.hasPrefix("aamrival") }.map { Rival(id: "daemon." + $0, name: $0, detail: "a test's own program", kind: .daemon($0)) }
             return ["ok": true]
         case "/bench/owner": return ["ok": true, "file": E16Owner.file]        // v75: the bench's own E16 owner file
+        case "/bench/light": return ["ok": true, "file": E16Light.file]        // v78: and its own light file
         case "/bench/input":
             let u = b["uid"] as? String ?? ""; input = u.isEmpty ? nil : u; Inputs.shared.refresh(); Mixer.shared.applyRememberedRates()
             return ["ok": true, "input": Inputs.shared.def]

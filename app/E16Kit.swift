@@ -84,7 +84,7 @@ enum E16Tag {
 /// The E16's lights, the same in every app (the file), applied by the holder.
 final class E16Light: ObservableObject {
     static let shared = E16Light()
-    static let file = NSHomeDirectory() + "/.config/mantra-e16-light.json"
+    static var file = NSHomeDirectory() + "/.config/mantra-e16-light.json"      // var: a test copy of an app points it at a file of its own
     static let minBrightness = 0.01
     @Published private(set) var brightness = 1.0
     @Published private(set) var ledsMuted = false

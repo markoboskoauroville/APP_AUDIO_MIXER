@@ -268,6 +268,19 @@ def claim():
     bad = no('/e16', claim=False) and no('/e16', claim='x') and get('/e16')['mine'] is False
     ok = post('/e16', claim=True).get('mine') is True and get('/e16')['mine'] is True and 'Audio Mixer' in json.load(open(own))['owner']; time.sleep(1.5)
     return held and bad and ok and get('/e16')['mine'] is True and real() == was and his() == him
+LIGHT = os.path.expanduser('~/.config/mantra-e16-light.json')
+def own_light():
+    """v78: the bench's own light file; his real one keeps its bytes and its time. A different value is written only after the
+    same value has proved that the real file is not written (a red run must not move his E16)"""
+    def real(): return (open(LIGHT, 'rb').read(), os.stat(LIGHT).st_mtime_ns) if os.path.exists(LIGHT) else None
+    was = real()
+    if not light('brightness') or real() != was: return False                 # red before v78: the same value, his file written again
+    own = bench.call('/bench/light').get('file')
+    if not own or os.path.realpath(own) == os.path.realpath(LIGHT) or 'BENCH' not in own: return False
+    had = get('/e16')['brightness']; new = 0.5 if abs(had - 0.5) > 0.1 else 0.3
+    post('/e16', brightness=new); ok = abs(get('/e16')['brightness'] - new) < 1e-9 and abs(json.load(open(own))['brightness'] - new) < 1e-9
+    post('/e16', brightness=had)
+    return ok and abs(json.load(open(own))['brightness'] - had) < 1e-9 and real() == was
 FOLDER = []
 EXCEPTION = 'uninstall'                          # S2, 26.12.2026: any program could remove the app, so it gets no route; the only row that may say NONE
 # the order matters: a rack is filled before it is worked on
@@ -295,7 +308,7 @@ CHECKS = {
     'fx-second': lambda: (post('/fx', app=A, add='AUHipass'), until(lambda: len(fx()) == 2))[1],
     'scroll-rack': scroll_rack, 'fx-up': lambda: order('up', 1), 'fx-down': lambda: order('down', 0), 'fx-undo': undo,
     'fx-remove': lambda: (lambda n: (do('remove', 1), until(lambda: names() == n[:1]))[1])(names()), 'fx-sidechain': key,
-    'e16-light': lambda: light('brightness'), 'e16-leds': lambda: light('leds_muted'), 'e16-screen': lambda: light('screen'), 'e16-claim': claim, 'e16-knobs': knob, 'quit': quit_}
+    'e16-light': own_light, 'e16-leds': lambda: light('leds_muted'), 'e16-screen': lambda: light('screen'), 'e16-claim': claim, 'e16-knobs': knob, 'quit': quit_}
 HELP = {'fx-second': 'one more plug-in', 'refusals': 'a /fx call that cannot do anything is refused and changes nothing', 'wrong-values': 'a wrong value on any other route is refused'}   # steps of the walk, no row
 def paper(table):
     known = {}
