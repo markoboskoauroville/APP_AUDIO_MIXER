@@ -155,7 +155,7 @@ struct SkinButton: View {
                 .frame(width: 38, height: 24).contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Skin").accessibilityIdentifier("skin")
+        .accessibilityLabel("Skin").accessibilityIdentifier("skin").accessibilityValue(store.id.rawValue)
         .help("Skin: \(store.id.rawValue). Choose COPPER, PLATES, FOUNDRY or HEAVEN")
     }
 }

@@ -29,10 +29,10 @@ enum DrawnButtons {
         walk(cv, 0)
         return out
     }
-    /// v73: the four choosers of the header (id, value, middle point): a menu is no button in the tree
+    /// v73: the four choosers of the header, v74: DUCK DEPTH and SKIN too (id, value, middle point): a menu is no button in the tree
     static func menus(_ w: NSWindow?) -> [[String: Any]] {
         guard let w, let cv = w.contentView else { return [] }
-        let area = w.convertToScreen(cv.convert(cv.bounds, to: nil)), ids = ["input.rate", "input", "output", "output.rate"]
+        let area = w.convertToScreen(cv.convert(cv.bounds, to: nil)), ids = ["input.rate", "input", "output", "output.rate", "duck-depth", "skin"]
         var out: [String: [String: Any]] = [:]
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
         func walk(_ e: Any, _ depth: Int) {

@@ -1,0 +1,134 @@
+# file, row(s) of docs/API_COVERAGE.md (-word: no function), the source line (spaces trimmed)
+App.swift	fader m-fader	.gesture(DragGesture(minimumDistance: 0)
+App.swift	mute	Button { m.set(s, mute: !s.mute) } label: {
+App.swift	reset	Button { m.resetAll() } label: {
+App.swift	duck-depth	Stepper(value: Binding(get: { m.duckDepth }, set: { m.setDuckDepth($0) }), in: -60 ... -3, step: 3) {
+App.swift	proc-window	Button("Close other audio processing…") { ProcessingWindow.shared.show() }.controlSize(.small).help("Lists the other apps and helpers that process sound; tick the ones to close")
+App.swift	duck-test	Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
+App.swift	drawer	HeadIcon(symbol: "sidebar.right", tint: m.drawerOpen ? K.accent : .white,
+App.swift	update	GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) }; Divider(); actions; Divider(); RateHelper() }.pressHover()
+App.swift	select	.background(Color.black.opacity(0.001).onTapGesture { Selection.shared.clear() })   // v47: a click on empty space clears
+App.swift	update	Button { Updater.checkAtStart(delay: 0, manual: true) } label: {
+App.swift	win-show	.commands { CommandGroup(replacing: .appSettings) { Button("Settings…") { Shell.shared.showWindow() }.keyboardShortcut(",") } }
+App.swift	m-mute	Button { ms.set(mute: !ms.mute) } label: {
+Chooser.swift	fx-add	Button(action: action) {
+Chooser.swift	fx-find	case #selector(NSResponder.moveUp(_:)): m.move(-1)
+Chooser.swift	fx-find	case #selector(NSResponder.moveDown(_:)): m.move(1)
+Chooser.swift	fx-add	case #selector(NSResponder.insertNewline(_:)): m.enter()
+Chooser.swift	fx-find	case #selector(NSResponder.cancelOperation(_:)): m.escape()
+Colours.swift	colour	Swatch(c: E16Palette.rows[r][k], on: E16Palette.rows[r][k] == now) { m.setColour(id, E16Palette.rows[r][k]) }
+Colours.swift	colour-default	Button { m.setColour(id, nil) } label: {
+Colours.swift	colour	.onTapGesture(perform: action)
+Detach.swift	win-show win-hide	it.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+Detach.swift	-heading	let ih = NSMenuItem(title: "Input device", action: nil, keyEquivalent: ""); ih.isEnabled = false
+Detach.swift	in-device	let mi = NSMenuItem(title: d.name, action: #selector(pickInput(_:)), keyEquivalent: "")
+Detach.swift	-text	if ins.list.isEmpty { let n = NSMenuItem(title: "No input device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
+Detach.swift	-heading	let head = NSMenuItem(title: "Output device", action: nil, keyEquivalent: ""); head.isEnabled = false
+Detach.swift	out-device	let mi = NSMenuItem(title: d.name, action: #selector(pickOutput(_:)), keyEquivalent: "")
+Detach.swift	-text	if m.outs.isEmpty { let n = NSMenuItem(title: "No output device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
+Detach.swift	win-show update quit	for (t, a) in [("Show mixer", #selector(showFromMenu)), ("Check for an update", #selector(updateFromMenu)), ("Quit AAM", #selector(quitFromMenu))] {
+Detach.swift	win-show update quit	let mi = NSMenuItem(title: t, action: a, keyEquivalent: ""); mi.target = self; menu.addItem(mi)
+Detach.swift	win-hide win-min win-size win-move	styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+Detach.swift	drawer	Button(action: action) {
+Detach.swift	top	Button { shell.setOnTop(!shell.onTop) } label: {
+Detach.swift	win-move	override func mouseDown(with e: NSEvent) { window?.performDrag(with: e) }
+Drawer.swift	fx-add	Button { choosing = true } label: {
+Drawer.swift	fx-undo	Button("Undo") { m.undoRemove(s) }.accessibilityIdentifier("plugin-undo")
+Drawer.swift	panel-app	Picker("", selection: Binding(get: { m.panelStrip?.id ?? "" }, set: { id in if let s = m.rackStrips.first(where: { $0.id == id }) { m.showRack(s) } })) {
+Drawer.swift	drawer	HeadIcon(symbol: "sidebar.right", tint: K.accent, help: "Close the panel", id: "drawer-close") { m.drawerOpen = false }
+E16Kit.swift	e16-claim	.onTapGesture { if !hub.mine { hub.claim() }; onTake() }
+E16Kit.swift	e16-light	.overlay(RightClick { panel = true })
+E16Kit.swift	e16-leds	LightButton(name: "LEDS", lit: !l.ledsMuted,
+E16Kit.swift	e16-screen	LightButton(name: "SCREEN", lit: l.screen >= 0.5,
+E16Kit.swift	e16-light	.gesture(DragGesture(minimumDistance: 0).onChanged { d in
+E16Kit.swift	e16-leds e16-screen	Button(action: action) {
+E16Kit.swift	e16-light	override func rightMouseDown(with e: NSEvent) { RightClickView.byHit += 1; action?() }
+E16Kit.swift	e16-light	override func mouseDown(with e: NSEvent) {
+Gear.swift	quit	.onTapGesture { quit() }
+Gear.swift	gear	.onTapGesture { shown.toggle() }
+Gear.swift	uninstall	Button(role: .destructive) { shown = false; Uninstall.ask(before: beforeUninstall) } label: {
+Hide.swift	colour	if i.title == output, let colour { menu.addItem(KeyMenuItem("Colour…", on: false, colour)) }
+Hide.swift	show-hidden	menu.addItem(KeyMenuItem(m.showHidden ? "Hide hidden strips" : "Show hidden strips", on: false) { m.setShowHidden(!m.showHidden) })
+Hide.swift	gear	menu.addItem(KeyMenuItem("Settings…", on: false) { NotificationCenter.default.post(name: .openGear, object: nil) })
+Hide.swift	strip-out	var outs: [NSMenuItem] = [KeyMenuItem(def, on: s.outUID.isEmpty) { m.setOut(s, uid: "") }, .separator()]
+Hide.swift	strip-out	outs += m.outs.map { d in KeyMenuItem(d.name, on: d.uid == s.outUID) { m.setOut(s, uid: d.uid) } }
+Hide.swift	-text	let gone = NSMenuItem(title: "not connected", action: nil, keyEquivalent: ""); gone.state = .on; gone.isEnabled = false; outs.append(gone)
+Hide.swift	hide	return [KeyMenuItem("\(on ? "Unhide" : "Hide") \"\(s.name)\"", on: false) { m.setHidden(s.id, !on) },
+Hide.swift	mute	KeyMenuItem(s.mute ? "Unmute" : "Mute", on: false) { m.set(s, mute: !s.mute) },
+Hide.swift	fader-zero	KeyMenuItem("Reset fader to 0 dB", on: false) { m.stopGlide(s); m.set(s, db: 0) },
+Hide.swift	m-mute	if ms.canMute { l.append(KeyMenuItem(ms.mute ? "Unmute" : "Mute", on: false) { ms.set(mute: !ms.mute) }) }
+Hide.swift	m-fader	if ms.settable { l.append(KeyMenuItem("Reset fader to 0 dB", on: false) { ms.set(db: 0) }) }
+Hide.swift	out-device	return l + [rack(m.masterRack), place(m.masterRack), sub(m.outs.map { d in KeyMenuItem(d.name, on: d.uid == m.defaultOut) { m.setDefaultOut(d) } })]
+Hide.swift	rack-in	let i = KeyMenuItem(s.rackOff ? "Enable rack" : "Bypass rack", on: false) { Mixer.shared.setRackOff(s, !s.rackOff) }
+Hide.swift	rack-place	let i = KeyMenuItem(s.rackPost ? "Rack before the fader (PRE)" : "Rack after the fader (POST)", on: false) { Mixer.shared.setRackPost(s, !s.rackPost) }
+Hide.swift	strip-out out-device	let i = NSMenuItem(title: output, action: nil, keyEquivalent: ""), n = NSMenu()
+Latency.swift	latency	Button { l.choose(m) } label: {
+Outputs.swift	out-device	Menu {
+Outputs.swift	out-device	Button { m.setDefaultOut(d) } label: { if d.uid == m.defaultOut { Label(d.name, systemImage: "checkmark") } else { Text(d.name) } }
+Outputs.swift	strip-out	Menu {
+Outputs.swift	strip-out	Button { m.setOut(s, uid: "") } label: { if !own { Label("Default (\(m.outName(m.defaultOut)))", systemImage: "checkmark") } else { Text("Default (\(m.outName(m.defaultOut)))") } }
+Outputs.swift	strip-out	Button { m.setOut(s, uid: d.uid) } label: { if d.uid == s.outUID { Label(d.name, systemImage: "checkmark") } else { Text(d.name) } }
+Outputs.swift	in-device	Menu {
+Outputs.swift	in-device	Button { i.setDefault(d) } label: { if d.uid == i.def { Label(d.name, systemImage: "checkmark") } else { Text(d.name) } }
+PluginWindow.swift	fx-window-close fx-window-place	let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+Processing.swift	proc-close	Toggle(isOn: Binding(get: { picked.contains(r.id) }, set: { if $0 { picked.insert(r.id) } else { picked.remove(r.id) } })) {
+Processing.swift	proc-window	Button("Refresh") { reload() }
+Processing.swift	proc-close	Button(picked.count == list.count ? "Select none" : "Select all") { picked = picked.count == list.count ? [] : Set(list.map(\.id)) }
+Processing.swift	proc-close	Button("Close selected (\(picked.count))") {
+Processing.swift	proc-window-close	Button("Close") { ProcessingWindow.shared.close() }.keyboardShortcut(.defaultAction)
+Processing.swift	proc-window-close	let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+Rack.swift	fx-undo	Button { Mixer.shared.undoRemove(s) } label: {
+Rack.swift	rack-in rack-place	Button(action: act) {
+Rack.swift	rack-in	button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
+Rack.swift	rack-place	button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { if p.works { Mixer.shared.setRackPost(s, !s.rackPost) } }
+Rack.swift	fx-add	Button { choosing = true } label: {
+Rack.swift	fx-window fx-window-close	end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
+Rack.swift	fx-remove	end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
+Rack.swift	fx-window fx-remove	Button(action: action) {
+Rack.swift	fx-remove fx-window	override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control) { popMenu() } }
+Rack.swift	fx-bypass fx-window	override func mouseUp(with e: NSEvent) {
+Rack.swift	fx-bypass fx-window	let a = ChipClick.act(e.clickCount)
+Rack.swift	fx-remove fx-window	override func rightMouseDown(with e: NSEvent) { popMenu() }
+Rack.swift	fx-remove fx-window	for (t, a) in [("Remove \(u.short)", #selector(remove)), ("Open", #selector(open))] { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) }
+RackHost.swift	-component	Button(action: action) {
+RackHost.swift	fx-toggle	StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
+RackHost.swift	fx-bypass	StripeIcon(symbol: "power", tint: u.bypass ? K.dim : .green, size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
+RackHost.swift	fx-toggle	Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
+RackHost.swift	fx-up	StripeIcon(symbol: "arrow.up", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)
+RackHost.swift	fx-down	StripeIcon(symbol: "arrow.down", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
+RackHost.swift	fx-remove	StripeIcon(symbol: "xmark", help: "Remove \(u.short)") { m.removeEffect(s, u) }
+Rates.swift	in-rate out-rate strip-in-rate	Button { if let p = pick { p(r) } else { m.setDeviceRate(uid: uid, r) } } label: { if abs(r - now) < 0.5 { Label(Rates.label(r), systemImage: "checkmark") } else { Text(Rates.label(r)) } }
+Rates.swift	out-rate	Menu { RateItems(uid: m.defaultOut, also: true); if !m.rateLine.isEmpty { Text(m.rateLine) } } label: {
+Rates.swift	in-rate	Menu { RateItems(uid: i.def, also: true); if !m.rateLine.isEmpty { Text(m.rateLine) } } label: {
+Rates.swift	strip-in-rate out-rate	Menu {
+Select.swift	fader m-fader	case 126: if e.modifierFlags.contains(.shift) { self.jump(sel, up: true) } else { self.nudge(sel, 0.5) }; return nil     // up
+Select.swift	fader m-fader	case 125: if e.modifierFlags.contains(.shift) { self.jump(sel, up: false) } else { self.nudge(sel, -0.5) }; return nil   // down
+Select.swift	select	case 53: self.clear(); return nil                                                    // escape
+Select.swift	select	.simultaneousGesture(TapGesture().onEnded { sel.toggle(id) })
+Select.swift	select	.simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in if sel.id != id { sel.toggle(id) } })
+Sidechain.swift	fx-sidechain	sub.addItem(KeyMenuItem("none", on: u.keyFrom.isEmpty) { m.setSidechain(s, u, from: nil) })
+Sidechain.swift	fx-sidechain	for f in list { sub.addItem(KeyMenuItem(f.name, on: u.keyFrom == f.id) { m.setSidechain(s, u, from: f) }) }
+Sidechain.swift	-text	let gone = NSMenuItem(title: "\(u.keyName) (not running)", action: nil, keyEquivalent: ""); gone.state = .on; sub.addItem(gone)
+Sidechain.swift	fx-sidechain	let i = NSMenuItem(title: "SIDECHAIN", action: nil, keyEquivalent: ""); i.submenu = sub
+Skins.swift	skin	Menu {
+Skins.swift	skin	Button { store.id = s } label: {
+Snapshots.swift	snap-take	StripeIcon(symbol: u.note.isEmpty || u.noteBad ? "camera.fill" : "checkmark", tint: K.accent, size: 13, wide: 28, help: "Take a snapshot of the present settings") { Mixer.shared.takeSnapshot(u) }
+Snapshots.swift	snap-recall	Button { Mixer.shared.loadPresetNames(u); open.toggle() } label: {
+Snapshots.swift	snap-undo	HStack { Text(d.text).lineLimit(1).foregroundStyle(K.dim); Spacer(); Button("Undo") { m.undoSnapshot(u) }.accessibilityIdentifier("snapshot-undo") }
+Snapshots.swift	snap-rename	TextField("Name", text: $text).textFieldStyle(.roundedBorder).font(.system(size: 12)).focused($typing)
+Snapshots.swift	snap-rename	.onSubmit { wrong = m.renamePreset(u, n, text) ?? ""; if wrong.isEmpty { editing = nil } else { typing = true } }
+Snapshots.swift	snap-rename	.onExitCommand { editing = nil }
+Snapshots.swift	snap-recall	Button { if m.recallPreset(u, n) { close() } } label: {
+Snapshots.swift	snap-rename	StripeIcon(symbol: "pencil", help: "Rename \(n)") { text = n; wrong = ""; editing = n; DispatchQueue.main.async { typing = true } }
+Snapshots.swift	snap-update	StripeIcon(symbol: "arrow.triangle.2.circlepath", help: "Put the present settings into \(n)") { m.updatePreset(u, n) }
+Snapshots.swift	snap-delete	StripeIcon(symbol: "trash", help: "Delete \(n)") { m.deletePreset(u, n) }
+ThickBar.swift	scroll-strips scroll-rack	override func mouseDown(with e: NSEvent) {
+ThickBar.swift	scroll-strips scroll-rack	override func mouseDragged(with e: NSEvent) {
+ThickBar.swift	scroll-strips scroll-rack	override func mouseUp(with e: NSEvent) { grab = nil; needsDisplay = true }
+ThickBar.swift	scroll-strips scroll-rack	override func scrollWheel(with e: NSEvent) {
+ThickBar.swift	scroll-strips scroll-rack	override func scrollWheel(with e: NSEvent) {
+ThickBar.swift	select	.background(Color.black.opacity(0.001).onTapGesture { Selection.shared.clear() })
+ThickBar.swift	split	override func mouseDown(with e: NSEvent) {
+ThickBar.swift	split-fit	if e.clickCount == 2 { start = nil; SplitStore.shared.fitStrips(); return }
+ThickBar.swift	split	override func mouseDragged(with e: NSEvent) {
+ThickBar.swift	split	override func mouseUp(with e: NSEvent) {

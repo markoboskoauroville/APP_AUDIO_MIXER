@@ -96,7 +96,7 @@ final class Api {
         let m = Mixer.shared
         return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "hidden": m.hidden.contains(s.id), "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
-                "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames] as [String: Any]).merging($0.keyJson) { a, _ in a } },
+                "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames, "snapshot_undo": $0.undo?.text ?? ""] as [String: Any]).merging($0.keyJson) { a, _ in a } },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id), "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre",
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "plays_to": m.outName(s.builtOut),
                 "rates": ["plays_into": m.outName(m.inDevice(s)), "in": Int(s.inRate), "out": Int(s.outRate), "text": s.rateText, "converting": s.converting, "delay_ms": s.delayMs.rounded(toPlaces: 1), "underruns": s.underruns, "overruns": s.bridge?.overruns ?? 0, "ratio_ppm": (s.bridge?.adjPPM ?? 0).rounded(toPlaces: 1), "ratio_refused": s.bridge?.ratioRefused ?? false, "ring_fill": s.bridge?.fill ?? 0, "remembered_in": RateStore.channel(s.id).map { Int($0) } ?? 0] as [String: Any],
@@ -108,6 +108,22 @@ final class Api {
         let t1 = E16Link.sentLog.last?.0 ?? 0
         return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness, "leds_muted": e.ledsMuted, "led_level": e.ledLevel, "screen": e.screen,
                 "sent": E16Link.sentLog.suffix(8).map { ["ago_s": ($0.0 - t1).rounded(toPlaces: 3), "what": $0.1, "bytes": $0.2] as [String: Any] }]
+    }
+    private func updateState() -> [String: Any] { ["state": Updater.state, "latest": Updater.latest, "looked": Updater.looked, "text": UpdateLine.shared.text] }
+    /// v74: a snapshot renamed, updated, deleted, or the last of these two taken back: the list's own functions, but a name that is not there is refused
+    private func snapshot(_ act: String, _ s: Strip, _ u: FXUnit, _ b: [String: Any]) -> (Int, String, Data) {
+        let m = Mixer.shared
+        if act == "snapshot_undo" { return m.undoSnapshot(u) ? json(["ok": true, "app": strip(s)]) : fail("nothing to undo", 409) }
+        guard ["snapshot_rename", "snapshot_update", "snapshot_delete"].contains(act) else { return fail("do: snapshot, snapshot_rename, snapshot_update, snapshot_delete, snapshot_undo") }
+        m.loadPresetNames(u)
+        guard let n = b["name"] as? String else { return fail("name: the snapshot's name") }
+        guard u.presetNames.contains(n) else { return fail("no such snapshot: \(n)", 404) }
+        if act == "snapshot_rename" {
+            guard let to = b["to"] as? String else { return fail("to: the new name") }
+            if let why = m.renamePreset(u, n, to) { return fail(why, 409) }
+        } else if act == "snapshot_update" { guard m.updatePreset(u, n) else { return fail(u.note, 409) } }
+        else { m.deletePreset(u, n); guard !u.presetNames.contains(n) else { return fail(u.note, 409) } }
+        return json(["ok": true, "app": strip(s)])
     }
     private func uiState() -> [String: Any] {
         let h = RackHost.shared, m = Mixer.shared
@@ -151,17 +167,21 @@ final class Api {
                          "GET /hidden": "the ids of the strips hidden from the window (hidden is not muted), and whether they are shown now (v64)",
                          "POST /hidden": "{app: name or id, hide: bool}  hide or unhide one strip; {show: bool}  show or hide the hidden ones (v64)",
                          "POST /duck": "{db? (default the depth set in the app), except_pids?: [..], except?: [names], seconds? (default 90)}  every other app goes down",
+                         "POST /duck/depth": "{db: whole dB, -60 ... -3}  how deep a duck goes when it names no depth (DUCK DEPTH in the header), kept (v74)",
+                         "POST /skin": "{name: COPPER | PLATES | FOUNDRY | HEAVEN}  the look of the window, kept; GET /status has skin (v74)",
+                         "POST /update": "look for a newer version now, as a click on the version does: a newer one installs itself and restarts the app, also under sound. How it went: GET /status update {state: idle, looking, downloading, newest, found, waits, installing, not taken, failed; latest; looked; text} (v74)",
+                         "POST /quit": "quit the app, as its X does: everything is saved, the apps play past the mixer again (v74)",
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
                          "POST /rack": "{app: name, id or master, bypass?: bool, fader?: pre | post}  bypass: the whole rack of a strip out of the sound or back in, every plug-in keeps its own bypass (v65); fader: the whole rack before or after the strip's fader (v68)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the In button (on, fill, works) and the arrow under the slots (v67), the open plug-in chooser: typed, rows, marked (v58), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
                          "GET /processing": "what else is processing the sound right now",
                          "POST /processing/window": "open the list of other audio processing, to pick what to close (the button under the gear)",
                          "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
-                         "GET /status": "version, duck state, permission text, window {shown, top}, master, e16",
+                         "GET /status": "version, duck state and depth, skin, update, permission text, window {shown, top}, master, e16",
                          "POST /master": "{db?: -60 (-inf) ... +12, volume?: 0...1, mute?: bool}  MASTER as a dB fader (v33): up to 0 dB the Mac's volume (0 dB = 100 %), above 0 dB the volume stays at 100 % and every app gets the extra gain",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
                          "POST /e16": "{brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
@@ -194,7 +214,7 @@ final class Api {
             let now = m.setDeviceRate(uid: uid, want)
             return json(["ok": abs(now - want) < 0.5, "rate": Int(now), "note": m.rateLine])
         case ("GET", "/status"):
-            return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
+            return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "skin": SkinStore.shared.id.rawValue, "update": updateState(), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
                          "latency": Latency.shared.short, "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json, "input_level": InputLevel.shared.json,
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit, "menus": StripMenu.opened],
@@ -319,6 +339,16 @@ final class Api {
         case ("POST", "/reset"):
             let n = m.resetAll()
             return json(["ok": true, "reset": m.strips.count, "changed": n, "apps": m.strips.map(strip)])
+        case ("POST", "/duck/depth"):                               // v74
+            guard let d = r.body["db"] as? NSNumber, CFGetTypeID(d) != CFBooleanGetTypeID(), (-60 ... -3).contains(d.doubleValue), d.doubleValue == d.doubleValue.rounded() else { return fail("db: a whole number from -60 to -3") }
+            m.setDuckDepth(d.floatValue); return json(["ok": true, "duck_depth": Double(m.duckDepth)])
+        case ("POST", "/skin"):                                     // v74
+            guard let n = r.body["name"] as? String, let id = SkinID(rawValue: n.uppercased()) else { return fail("name: " + SkinID.allCases.map { $0.rawValue }.joined(separator: ", ")) }
+            SkinStore.shared.id = id; return json(["ok": true, "skin": id.rawValue])
+        case ("POST", "/update"): Updater.checkAtStart(delay: 0, manual: true); return json(["ok": true, "update": updateState()])      // v74
+        case ("POST", "/quit"):                                     // v74: the answer leaves first
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+            return json(["ok": true, "quitting": true])
         case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
         case ("GET", "/effects"): return json(["effects": Mixer.fxList.map { ["name": $0.name, "maker": $0.manufacturerName] }])
         case ("POST", "/fx"):
@@ -328,6 +358,10 @@ final class Api {
                 m.addEffect(s, c, window: r.body["window"] as? Bool ?? false)
             }
             let i = (r.body["index"] as? NSNumber)?.intValue ?? -1
+            if let act = r.body["do"] as? String, act.hasPrefix("snapshot_") {     // v74
+                guard i >= 0, i < s.fx.count else { return fail("index: the plug-in's place in the rack, from 0", 404) }
+                return snapshot(act, s, s.fx[i], r.body)
+            }
             if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
                 let u = s.fx[i]
                 if act == "sidechain" {                                          // v56

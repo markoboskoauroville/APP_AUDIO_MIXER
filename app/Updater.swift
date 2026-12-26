@@ -25,6 +25,8 @@ enum Updater {
     enum Answer { case newer(Int, URL), newest, failed }
 
     static var busy = false, answered = false
+    // where the last look stands, for an app's API: idle, looking, downloading, newest, found, waits (for mayRestart), installing, not taken, failed
+    static var state = "idle", latest = 0, looked = 0.0           // latest = the version of the Latest release (0 = not known), looked = when it answered
     static var onNewer: (Int, URL, Bool) -> Void = { start(version: $0, newApp: $1, manual: $2) }   // a test listens here
     static var onStatus: ((String) -> Void)?                     // one short line for the place beside the version; "" = nothing to say
     static var mayRestart: () -> Bool = { true }                 // asked before the swap, every 5 s until it says yes
@@ -38,16 +40,17 @@ enum Updater {
         if timer == nil { timer = Timer.scheduledTimer(withTimeInterval: 1800, repeats: true) { _ in if waiting == nil { checkAtStart(delay: 0, retries: []) } } }
         if manual, let (v, app) = waiting { waiting = nil; start(version: v, newApp: app, manual: true); return }     // a click does not wait
         guard !busy else { return }
-        busy = true
+        busy = true; state = "looking"
         if manual { onStatus?("looking...") }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
             let found = findAndDownload()
             DispatchQueue.main.async {
-                busy = false
+                busy = false; looked = Date().timeIntervalSince1970
                 switch found {
-                case let .newer(v, app): answered = true; onNewer(v, app, manual)
-                case .newest: answered = true; if manual { say("newest version", "\(APP_NAME) v\(VERSION) is the newest version.") }
+                case let .newer(v, app): answered = true; state = "found"; onNewer(v, app, manual)
+                case .newest: answered = true; state = "newest"; if manual { say("newest version", "\(APP_NAME) v\(VERSION) is the newest version.") }
                 case .failed:
+                    state = "failed"
                     if manual { say("no answer, try again", "Could not find out if there is a newer version. Try again in a minute.") }
                     else if let wait = retries.first {
                         log("no answer, trying again in \(Int(wait)) s")
@@ -67,6 +70,7 @@ enum Updater {
               let j = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],
               let tag = j["tagName"] as? String,
               let v = Int(tag.filter(\.isNumber)) else { log("no release info"); return .failed }
+        DispatchQueue.main.async { latest = v }
         guard v > VERSION else { log("v\(VERSION) is the newest (Latest is \(tag))"); return .newest }
         let fm = FileManager.default
         let dir = cache.appendingPathComponent(tag)
@@ -75,7 +79,7 @@ enum Updater {
         let appName = (Bundle.main.bundlePath as NSString).lastPathComponent
         let newApp = unpacked.appendingPathComponent(appName + ".update")   // not .app: Spotlight must not offer it
         if !fm.fileExists(atPath: newApp.path) {       // never download the same version twice (SIM data)
-            DispatchQueue.main.async { onStatus?("downloading v\(v)") }
+            DispatchQueue.main.async { state = "downloading"; onStatus?("downloading v\(v)") }
             try? fm.removeItem(at: cache)
             try? fm.createDirectory(at: unpacked, withIntermediateDirectories: true)
             guard run(gh, ["release", "download", tag, "--repo", Config.repo, "--pattern", Config.asset,
@@ -92,17 +96,17 @@ enum Updater {
         let d = UserDefaults.standard, now = Date().timeIntervalSince1970
         if !manual {
             if d.integer(forKey: "updater.tried") == v, now - d.double(forKey: "updater.triedAt") < 6 * 3600 {
-                log("v\(v) was tried and this is still v\(VERSION): not again by itself"); onStatus?("v\(v) did not install, click"); return
+                log("v\(v) was tried and this is still v\(VERSION): not again by itself"); state = "not taken"; onStatus?("v\(v) did not install, click"); return
             }
             guard mayRestart() else {
                 if waiting == nil { log("v\(v) waits: the app is in use") }
-                waiting = (v, newApp); onStatus?("v\(v) ready, waits")
+                waiting = (v, newApp); state = "waits"; onStatus?("v\(v) ready, waits")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { if let (w, app) = waiting { waiting = nil; start(version: w, newApp: app, manual: false) } }
                 return
             }
         }
         d.set(v, forKey: "updater.tried"); d.set(now, forKey: "updater.triedAt")
-        onStatus?("installing v\(v)")
+        state = "installing"; onStatus?("installing v\(v)")
         install(newApp)
     }
 

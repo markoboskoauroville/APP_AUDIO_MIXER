@@ -235,6 +235,8 @@ final class Mixer: ObservableObject {
         let c = parts.joined(separator: "  ")
         if c != conflict { conflict = c }
     }
+    /// how deep a duck goes, -60 ... -3 dB; kept (v74: one way for the stepper and the API)
+    func setDuckDepth(_ v: Float) { duckDepth = max(-60, min(-3, v)); UserDefaults.standard.set(duckDepth, forKey: "duckDepth") }
     func duck(db: Float?, exceptPids: [pid_t], exceptNames: [String], seconds: Double) {
         duckDb = min(0, db ?? duckDepth); duckExceptPids = Set(exceptPids); duckExceptNames = exceptNames
         duckUntil = Date().addingTimeInterval(seconds); apply()

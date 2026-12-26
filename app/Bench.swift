@@ -27,6 +27,7 @@ enum Bench {
     static func maySet(_ uid: String) -> Bool { !on || uid.hasPrefix("BlackHole") }
     static func launch() {
         NSApp.setActivationPolicy(.accessory)
+        UpdateLine.shared.start(); Updater.onNewer = { _, _, _ in }       // v74: a look for an update is real, but the bench installs nothing
         Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
     }
     static func window(_ w: NSWindow) {

@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 73
+let VERSION = 74
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -292,8 +292,9 @@ struct Root: View {
         HStack(spacing: 12) {
             KnobArc(frac: Double(m.duckDepth + 60) / 57)
             Text("DUCK DEPTH").font(K.cond(12)).tracking(0.5).foregroundStyle(K.dim)
-            Stepper(value: Binding(get: { m.duckDepth }, set: { m.duckDepth = max(-60, min(-3, $0)); UserDefaults.standard.set(m.duckDepth, forKey: "duckDepth") }), in: -60 ... -3, step: 3) {
+            Stepper(value: Binding(get: { m.duckDepth }, set: { m.setDuckDepth($0) }), in: -60 ... -3, step: 3) {
                 Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
+                    .accessibilityIdentifier("duck-depth").accessibilityValue("\(Int(m.duckDepth)) dB")
             }
             DefaultInRateMenu()                // v73: the rate of the Mac's input, the mirror of the output's
             DefaultInMenu()
@@ -406,7 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Shell.shared.showWindow() }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { if Bench.on { return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { if Bench.on { Mixer.shared.flushSaves(); Mixer.shared.saveAllRacks(); return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 

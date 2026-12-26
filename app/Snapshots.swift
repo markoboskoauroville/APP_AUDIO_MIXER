@@ -77,6 +77,11 @@ extension Mixer {
             for x in had where x.preset.isEmpty { x.preset = name; self.watch(x, after: 0); self.keepRack(x) }
         }
     }
+    /// the Undo of the list: the last update or delete taken back; false = nothing to undo
+    @discardableResult func undoSnapshot(_ u: FXUnit) -> Bool {
+        guard let d = u.undo else { return false }
+        d.back(); u.undo = nil; return true
+    }
     /// nil = done (or nothing to do), else why not
     func renamePreset(_ u: FXUnit, _ old: String, _ new: String) -> String? {
         loadPresetNames(u)
@@ -171,7 +176,7 @@ struct SnapList: View {
             let rows = VStack(spacing: 2) { ForEach(u.presetNames, id: \.self) { n in row(n) } }
             if u.presetNames.count > 10 { ScrollView { rows }.frame(height: 320) } else { rows }
             if let d = u.undo {
-                HStack { Text(d.text).lineLimit(1).foregroundStyle(K.dim); Spacer(); Button("Undo") { d.back(); u.undo = nil }.accessibilityIdentifier("snapshot-undo") }
+                HStack { Text(d.text).lineLimit(1).foregroundStyle(K.dim); Spacer(); Button("Undo") { m.undoSnapshot(u) }.accessibilityIdentifier("snapshot-undo") }
                     .font(.system(size: 12)).padding(.horizontal, 8).padding(.top, 4)
             }
         }
