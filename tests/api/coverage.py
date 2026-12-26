@@ -119,6 +119,56 @@ def snap_delete():
 def snap_undo():                                 # of the delete before it; the undo of an update stands in snap_update
     ok = fx()[0]['snapshot_undo'] == 'Vocal deleted' and do('snapshot_undo').get('ok') is True and 'Vocal' in fx()[0]['snapshots'] and fx()[0]['snapshot'] == 'Vocal' and bool(snapfile('Vocal'))
     return ok and fx()[0]['snapshot_undo'] == '' and do('snapshot_undo').get('ok') is False and do('snapshot_undo', 99).get('ok') is False
+def code(p, b):
+    """the status code of a POST, as a program sees it"""
+    called.append('POST ' + p)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(bench.URL + p, data=json.dumps(b).encode(), headers={'Content-Type': 'application/json'}), timeout=20) as r: return r.status
+    except urllib.error.HTTPError as e: return e.code
+def refusals():
+    """AAM-A5: a POST /fx that names a do and cannot do it is refused (400: word or field, 404: no such place) and both racks stay as they are"""
+    def racks(): return fx(), st()['master']['rack']['fx']
+    was, wrong = racks(), []
+    def no_(want, **b):
+        got = code('/fx', b)
+        if got != want: wrong.append(f'{b} {got}, not {want}')
+    words = ('window', 'close', 'place', 'open', 'toggle', 'bypass', 'remove', 'up', 'down', 'snapshot', 'recall', 'sidechain',
+             'snapshot_rename', 'snapshot_update', 'snapshot_delete', 'snapshot_undo')
+    for w in words:
+        no_(404, app='master', index=7, do=w)                      # an empty rack
+        no_(404, app=A, index=len(was[0]), do=w); no_(404, app=A, index=-1, do=w)
+        no_(400, app=A, do=w)
+    for i in ('0', True, None): no_(400, app=A, index=i, do='bypass')
+    no_(404, app=A, index=0.5, do='bypass')
+    for b in ({}, {'index': 0}, {'index': 7}): no_(400, app=A, do='nonsense', **b)
+    no_(400, app=A, index=0, do=3); no_(400, app=A, index=0, do='recall'); no_(400, app=A, add=3); no_(400, app=A, add='AUHipass', index=0, do='bypass')
+    time.sleep(1.5); same = racks() == was
+    while len(fx()) > len(was[0]): do('remove', len(fx()) - 1)    # v76 added one
+    for w in wrong[:12]: print('      ' + w)
+    if wrong: print(f'      {len(wrong)} wrong answers; racks unchanged: {same}')
+    return not wrong and same
+def wrong_values():
+    """AAM-A5: the other POST routes: a value of the wrong kind or out of range is refused and nothing moves"""
+    def now(): u, m = ui(), st()['master']; return [(a['db'], a['mute'], a['out'], a['colour']) for a in get('/apps')['apps']], m['db'], m['mute'], st()['duck_db'], u['wish'], u['drawer'], get('/latency')['mode']
+    was, wrong = now(), []
+    def no_(p, want=400, **b):
+        got = code(p, b)
+        if got != want: wrong.append(f'{p} {b} {got}, not {want}')
+        return got == want
+    for b in ({'db': 'x'}, {'db': 999}, {'db': True}, {'mute': 'x'}, {'out': 3}): no_('/set', app=A, **b)
+    no_('/set', 404, app=A, db=-9, out='nobody')
+    for b in ({'db': 'x'}, {'db': 999}, {'db': True}, {'volume': 7}, {'mute': 'x'}): no_('/master', **b)
+    no_('/latency', mode='mid', reset='x')
+    for b in ({'db': 'x'}, {'db': 999}, {'db': True}, {'seconds': -5}, {'seconds': 'x'}, {'except': 'x'}, {'except_pids': 'x'}): no_('/duck', **b)
+    no_('/colour', app=A, rgb=[999, 0, 0]); no_('/colour', app=A, rgb=[True, 0, 0])
+    for b in ({'mixer_width': 'x'}, {'mixer_width': -50}, {'mixer_width': 99999}, {'drawer': 'x'}, {'fit_strips': 'x'}): no_('/ui', **b)
+    no_('/e16/inject', bytes=[999, 999, 999], test=True)
+    # the E16's light file is the real one: a number out of range goes out only after the route has shown that it refuses a text
+    if all([no_('/e16', brightness='x'), no_('/e16', screen='x'), no_('/e16', leds_muted='x')]): no_('/e16', brightness=99); no_('/e16', screen=7); no_('/e16', brightness=-1)
+    time.sleep(0.5); same = now() == was; post('/unduck')
+    for w in wrong[:40]: print('      ' + w)
+    if wrong or not same: print(f'      {len(wrong)} wrong answers; unchanged: {same}', '' if same else (was, now()))
+    return not wrong and same
 def quit_():
     """the BENCH copy ends by itself with exit code 0 and what was set just before stands after the next start; never called anywhere else"""
     post('/duck/depth', db=-42); post('/skin', name='PLATES'); had = names(); pid = int(open(bench.PIDF).read())
@@ -236,7 +286,7 @@ CHECKS = {
     'mute': yes(lambda v: {'app': A, 'mute': v}, '/set', lambda: app()['mute']), 'strip-out': out, 'colour': colour, 'colour-default': plain,
     'hide': yes(lambda v: {'app': ID, 'hide': v}, '/hidden', lambda: ID in get('/hidden')['hidden']), 'show-hidden': yes(lambda v: {'show': v}, '/hidden', lambda: get('/hidden')['shown']),
     'm-fader': lambda: both(lambda v: post('/master', db=v), lambda: round(st()['master']['db'], 1), (-12, 0)), 'm-mute': yes(lambda v: {'mute': v}, '/master', lambda: st()['master']['mute']),
-    'fx-find': lambda: any('AULowpass' in e['name'] for e in get('/effects')['effects']), 'fx-add': add,
+    'fx-find': lambda: any('AULowpass' in e['name'] for e in get('/effects')['effects']), 'fx-add': add, 'refusals': refusals, 'wrong-values': wrong_values,
     'fx-window': lambda: (do('window'), windows(1))[1], 'fx-window-close': lambda: (do('close'), windows(0))[1], 'fx-window-place': place,
     'fx-bypass': lambda: both(lambda v: do('bypass'), lambda: fx()[0]['bypass'], (True, False)),
     'rack-in': yes(lambda v: {'app': ID, 'bypass': v}, '/rack', lambda: app()['rack_bypass']), 'rack-place': lambda: both(lambda v: post('/rack', app=ID, fader=v), lambda: app()['rack_fader'], ('post', 'pre')),
@@ -246,7 +296,7 @@ CHECKS = {
     'scroll-rack': scroll_rack, 'fx-up': lambda: order('up', 1), 'fx-down': lambda: order('down', 0), 'fx-undo': undo,
     'fx-remove': lambda: (lambda n: (do('remove', 1), until(lambda: names() == n[:1]))[1])(names()), 'fx-sidechain': key,
     'e16-light': lambda: light('brightness'), 'e16-leds': lambda: light('leds_muted'), 'e16-screen': lambda: light('screen'), 'e16-claim': claim, 'e16-knobs': knob, 'quit': quit_}
-HELP = {'fx-second'}                              # a step of the walk, no row
+HELP = {'fx-second': 'one more plug-in', 'refusals': 'a /fx call that cannot do anything is refused and changes nothing', 'wrong-values': 'a wrong value on any other route is refused'}   # steps of the walk, no row
 def paper(table):
     known = {}
     for l in open(ROOT + '/tests/api/controls.tsv'):
@@ -255,7 +305,7 @@ def paper(table):
     new = [f'{f}:{n} {t[:90]}' for f, n, t in found if (f, t) not in known]; check(not new, f'every control of app/ ({len(found)}) is in controls.tsv', new)
     old = [k for k in known if k not in here]; check(not old, 'controls.tsv names no control that is gone', old)
     wrong = {i for v in known.values() for i in v if not i.startswith('-') and i not in ids}; check(not wrong, 'every control belongs to a row of the table', wrong)
-    check(len(set(ids)) == len(ids), 'no row stands twice'); lost = set(CHECKS) - set(ids) - HELP; check(not lost, 'no check without a row', lost)
+    check(len(set(ids)) == len(ids), 'no row stands twice'); lost = set(CHECKS) - set(ids) - set(HELP); check(not lost, 'no check without a row', lost)
 def missing(r): return 'MISSING' in r['route']
 def walk(table, only):
     by = {r['id']: r for r in table}; post('/bench/size', w=1400, h=800); post('/bench/master', settable=True, can_mute=True); time.sleep(1)
@@ -267,7 +317,7 @@ def walk(table, only):
         if ok and bench.call('/bench/windows')['active']: ok, why = False, 'the bench is the active app: it took the front window'
         want = re.findall(r'(?:GET|POST) /[a-z0-9/]+', by[i]['route'].split('MISSING')[0]) if i in by else []
         if i in by and missing(by[i]): ok, why = False, why or 'the table has no route for it'
-        check(ok and all(w in called for w in want), f'{i}: {by[i]["function"] + ", " + by[i]["route"] if i in by else "one more plug-in"}', why or f'called {sorted(set(called))}')
+        check(ok and all(w in called for w in want), f'{i}: {by[i]["function"] + ", " + by[i]["route"] if i in by else HELP[i]}', why or f'called {sorted(set(called))}')
     for r in table:
         if r['id'] == EXCEPTION: check(r['route'].startswith('NONE'), f'{EXCEPTION}: no route, by decision', r['route'])
         elif r['id'] not in CHECKS and only and missing(r) and r['id'] not in only: print(f'--    {r["id"]}: not in this gate')

@@ -175,7 +175,7 @@ final class Api {
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: place, x, y, minimized} (its own window, frame in GET /ui windows, v75) or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: place, x, y, minimized} (its own window, frame in GET /ui windows, v75) or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  refused and nothing changed: an unknown do or a missing field 400, an index with no plug-in 404 (v77)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
                          "POST /rack": "{app: name, id or master, bypass?: bool, fader?: pre | post}  bypass: the whole rack of a strip out of the sound or back in, every plug-in keeps its own bypass (v65); fader: the whole rack before or after the strip's fader (v68)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the In button (on, fill, works) and the arrow under the slots (v67), the open plug-in chooser: typed, rows, marked (v58), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
                          "GET /processing": "what else is processing the sound right now; window: the list is open, picked: ticked in it, done: what the last close did (v75)",
@@ -224,6 +224,7 @@ final class Api {
                          "hidden": ["shown": m.showHidden, "ids": m.hidden.sorted()] as [String: Any]])
         case ("POST", "/master"):
             let ms = Master.shared
+            guard !Api.outside(r.body, "db", -60...12), !Api.outside(r.body, "volume", 0...1), Api.wrongBool(r.body, "mute") == nil else { return fail("db: -60 ... 12; volume: 0 ... 1; mute: true or false") }
             if let d = r.body["db"] as? NSNumber {
                 guard ms.settable else { return fail("the output \(ms.device) has no volume this app can set", 409) }
                 ms.set(db: d.floatValue)
@@ -242,6 +243,7 @@ final class Api {
             return json(o)
         case ("POST", "/e16"):
             let e = E16Link.shared
+            guard !Api.outside(r.body, "brightness", 0...1), r.body["screen"] == nil || (r.body["screen"] as? NSNumber).map({ (0...1).contains($0.doubleValue) }) == true, Api.wrongBool(r.body, "leds_muted") == nil else { return fail("brightness: 0 ... 1; screen: true, false, 0 or 1; leds_muted: true or false") }
             if let c = r.body["claim"] {                                    // v75: the click on E16
                 guard c as? Bool == true else { return fail("claim: true (another app takes it by its own badge)") }
                 if !E16Hub.shared.mine { E16Hub.shared.claim() }
@@ -279,7 +281,7 @@ final class Api {
             E16Probe.reset(); return json(["ok": true])
         case ("POST", "/e16/inject"):
             // v23: bytes as if the E16 sent them, e.g. {"bytes": [176, 1, 1]} = knob 1 one click clockwise
-            guard let b = r.body["bytes"] as? [NSNumber], b.count >= 3 else { return fail("bytes: [status, data1, data2]") }
+            guard let b = r.body["bytes"] as? [NSNumber], b.count >= 3, b.allSatisfy({ (0...255).contains($0.intValue) }) else { return fail("bytes: [status, data1, data2]") }
             E16Link.shared.inject(b.map { UInt8(truncatingIfNeeded: $0.intValue) }, test: r.body["test"] as? Bool ?? false)
             return json(["ok": true, "target_db": Double(m.masterTarget()), "db": Double(Master.shared.dbValue()), "volume": Double(Master.shared.vol)])
         case ("POST", "/colour"):
@@ -287,7 +289,7 @@ final class Api {
             var id = Master.id
             if q.lowercased() != Master.id { guard let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }; id = s.id }
             if r.body["default"] as? Bool == true { m.setColour(id, nil) }
-            else if let c = r.body["rgb"] as? [NSNumber], c.count == 3 { m.setColour(id, c.map { $0.intValue }) }
+            else if let c = r.body["rgb"] as? [NSNumber], c.count == 3, c.allSatisfy({ Api.number($0).map { (0...127).contains($0) } == true }) { m.setColour(id, c.map { $0.intValue }) }
             else { return fail("rgb: [r, g, b] (0-127 each) or default: true") }
             return json(["ok": true, "app": id, "colour": m.rgb7(id), "colour_custom": m.custom(id)])
         case ("POST", "/window"):
@@ -295,6 +297,8 @@ final class Api {
         case ("POST", "/select"): return selectRoute(r.body)          // v75
         case ("POST", "/set"):
             guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
+            guard !Api.outside(r.body, "db", -60...12), Api.wrongBool(r.body, "mute") == nil, r.body["out"] == nil || r.body["out"] is String else { return fail("db: -60 ... 12; mute: true or false; out: an output's name, or default") }
+            if let o = r.body["out"] as? String, !o.isEmpty, o.lowercased() != "default", Outs.find(o, in: m.outs) == nil { return fail("no such output; GET /outputs lists them", 404) }     // v77: before db and mute are set
             m.set(s, db: (r.body["db"] as? NSNumber)?.floatValue, mute: r.body["mute"] as? Bool)
             if let o = r.body["out"] as? String {
                 if o.isEmpty || o.lowercased() == "default" { m.setOut(s, uid: "") }
@@ -304,7 +308,7 @@ final class Api {
         case ("GET", "/latency"): return json(Latency.shared.json)
         case ("POST", "/latency"):                                  // v71
             let want = (r.body["mode"] as? String).flatMap { LatencyMode(rawValue: $0.lowercased()) }, reset = r.body["reset"] as? Bool == true
-            guard want != nil || (r.body["mode"] == nil && reset) else { return fail("mode: low, mid or high; reset: true") }
+            guard want != nil || (r.body["mode"] == nil && reset), Api.wrongBool(r.body, "reset") == nil else { return fail("mode: low, mid or high; reset: true") }
             if let want { Latency.shared.choose(want) }
             if reset { Latency.shared.zero() }
             return json(Latency.shared.json)
@@ -337,6 +341,7 @@ final class Api {
             guard i.setDefault(d) else { return fail("the Mac refused that input", 500) }
             return json(["ok": true, "default": d.name])
         case ("POST", "/duck"):
+            guard !Api.outside(r.body, "db", -60...0), !Api.outside(r.body, "seconds", 0...1e9), r.body["except"] == nil || r.body["except"] is [String], r.body["except_pids"] == nil || r.body["except_pids"] is [NSNumber] else { return fail("db: -60 ... 0; seconds: 0 or more; except: [names]; except_pids: [numbers]") }
             let pids = (r.body["except_pids"] as? [NSNumber] ?? []).map { pid_t($0.int32Value) }
             m.duck(db: (r.body["db"] as? NSNumber)?.floatValue, exceptPids: pids, exceptNames: r.body["except"] as? [String] ?? [],
                    seconds: (r.body["seconds"] as? NSNumber)?.doubleValue ?? 90)
@@ -358,16 +363,27 @@ final class Api {
         case ("GET", "/effects"): return json(["effects": Mixer.fxList.map { ["name": $0.name, "maker": $0.manufacturerName] }])
         case ("POST", "/fx"):
             guard let q = r.body["app"] as? String, let s = (q.lowercased() == Master.id ? m.masterRack : m.find(q)) else { return fail("no such app; GET /apps lists them", 404) }
+            // v77 (AAM-A5): a call that could do nothing is refused before anything is touched; do: undo is the only word without an index
+            let words = ["window", "close", "place", "open", "toggle", "bypass", "remove", "up", "down", "snapshot", "recall", "sidechain", "snapshot_rename", "snapshot_update", "snapshot_delete", "snapshot_undo", "undo"]
+            if r.body["add"] != nil, !(r.body["add"] is String) { return fail("add: the effect's name; GET /effects lists them") }
+            if let v = r.body["do"] {
+                guard let w = v as? String, words.contains(w) else { return fail("do: " + words.joined(separator: ", ")) }
+                guard r.body["add"] == nil else { return fail("add or do: one of them in a call") }
+                if w != "undo" {
+                    guard let n = Api.number(r.body["index"]) else { return fail("index: the plug-in's place in the rack, from 0") }
+                    guard n >= 0, n < Double(s.fx.count), n == n.rounded() else { return fail("index: no plug-in there; the rack has \(s.fx.count), from 0", 404) }
+                }
+                if w == "recall", !(r.body["name"] is String) { return fail("name: the snapshot's name") }
+            }
             if let a = r.body["add"] as? String {
                 guard let c = Mixer.findEffect(a) else { return fail("no such effect; GET /effects lists them", 404) }
                 m.addEffect(s, c, window: r.body["window"] as? Bool ?? false)
             }
             let i = (r.body["index"] as? NSNumber)?.intValue ?? -1
             if let act = r.body["do"] as? String, act.hasPrefix("snapshot_") {     // v74
-                guard i >= 0, i < s.fx.count else { return fail("index: the plug-in's place in the rack, from 0", 404) }
                 return snapshot(act, s, s.fx[i], r.body)
             }
-            if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
+            if let act = r.body["do"] as? String, act != "undo" {
                 let u = s.fx[i]
                 if act == "place" { return placeRoute(u, r.body) ?? json(["ok": true, "app": strip(s)]) }     // v75
                 if act == "sidechain" {                                          // v56
@@ -387,7 +403,6 @@ final class Api {
                     guard u.presetNames.contains(n) else { return fail("no such snapshot: \(n)", 404) }
                     guard m.recallPreset(u, n) else { return fail(u.note, 409) }
                 }
-                else { return fail("do: window, close, place (with x, y, minimized), open, toggle, bypass, remove, up, down, snapshot, recall (with name), sidechain (with from)") }
             }
             if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
             return json(["ok": true, "app": strip(s)])
@@ -400,6 +415,7 @@ final class Api {
             return json(["ok": true, "app": s.id, "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre"])
         case ("GET", "/ui"): return json(uiState())
         case ("POST", "/ui"):
+            guard !Api.outside(r.body, "mixer_width", 0...Double(Shell.largest.width)), Api.wrongBool(r.body, "drawer", "fit_strips") == nil else { return fail("mixer_width: points, 0 ... \(Int(Shell.largest.width)); drawer, fit_strips: true or false") }
             if let no = uiMore(r.body) { return no }                        // v75
             if let w = r.body["mixer_width"] as? NSNumber { SplitStore.shared.set(max(1, CGFloat(w.doubleValue)), keep: true) }
             if r.body["fit_strips"] as? Bool == true { SplitStore.shared.fitStrips() }

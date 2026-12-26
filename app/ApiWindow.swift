@@ -10,6 +10,8 @@ extension Api {
         guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
         return n.doubleValue
     }
+    /// v77: given, and not a number inside the range
+    static func outside(_ b: [String: Any], _ k: String, _ r: ClosedRange<Double>) -> Bool { b[k] != nil && number(b[k]).map(r.contains) != true }
     static func wrongBool(_ b: [String: Any], _ keys: String...) -> String? { keys.first { b[$0] != nil && !(b[$0] is Bool) } }
     /// two numbers that only go together: none, both, or wrong
     static func pair(_ b: [String: Any], _ p: String, _ q: String) -> (ok: Bool, at: (Double, Double)?) {
