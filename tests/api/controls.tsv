@@ -71,10 +71,10 @@ Outputs.swift	strip-out	Button { m.setOut(s, uid: d.uid) } label: { if d.uid == 
 Outputs.swift	in-device	Menu {
 Outputs.swift	in-device	Button { i.setDefault(d) } label: { if d.uid == i.def { Label(d.name, systemImage: "checkmark") } else { Text(d.name) } }
 PluginWindow.swift	fx-window-close fx-window-place	let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 300), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-Processing.swift	proc-close	Toggle(isOn: Binding(get: { picked.contains(r.id) }, set: { if $0 { picked.insert(r.id) } else { picked.remove(r.id) } })) {
-Processing.swift	proc-window	Button("Refresh") { reload() }
-Processing.swift	proc-close	Button(picked.count == list.count ? "Select none" : "Select all") { picked = picked.count == list.count ? [] : Set(list.map(\.id)) }
-Processing.swift	proc-close	Button("Close selected (\(picked.count))") {
+Processing.swift	proc-close	Toggle(isOn: Binding(get: { picked.contains(r.id) }, set: { if $0 { p.picked.insert(r.id) } else { p.picked.remove(r.id) } })) {
+Processing.swift	proc-window	Button("Refresh") { p.reload() }
+Processing.swift	proc-close	Button(picked.count == list.count ? "Select none" : "Select all") { p.picked = picked.count == list.count ? [] : Set(list.map(\.id)) }
+Processing.swift	proc-close	Button("Close selected (\(picked.count))") { p.close(picked) }.keyboardShortcut(.defaultAction).disabled(picked.isEmpty)
 Processing.swift	proc-window-close	Button("Close") { ProcessingWindow.shared.close() }.keyboardShortcut(.defaultAction)
 Processing.swift	proc-window-close	let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
 Rack.swift	fx-undo	Button { Mixer.shared.undoRemove(s) } label: {
@@ -132,3 +132,4 @@ ThickBar.swift	split	override func mouseDown(with e: NSEvent) {
 ThickBar.swift	split-fit	if e.clickCount == 2 { start = nil; SplitStore.shared.fitStrips(); return }
 ThickBar.swift	split	override func mouseDragged(with e: NSEvent) {
 ThickBar.swift	split	override func mouseUp(with e: NSEvent) {
+ApiWindow.swift	-check	if w.styleMask.contains(.fullScreen) { return fail("the window is in full screen", 409) }

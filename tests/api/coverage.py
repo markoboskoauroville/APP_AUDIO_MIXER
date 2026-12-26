@@ -3,8 +3,8 @@
   coverage.py <AAM.app>     every row: its route called, the state read back through GET
   coverage.py --list        only the controls and the rows, no app started
   coverage.py <AAM.app> --rows a,b   the gate of one step (v74): green when these rows and every row that has a route are green; the other rows
-                            without a route are only named. It never calls a route of FRONT (they can take the front window on the bench too)."""
-import glob, os, plistlib, re, shutil, subprocess, sys, tempfile, time
+                            without a route are only named. v75: after every row the bench must not be the active app: no route may take the front window from him."""
+import glob, json, os, plistlib, re, shutil, subprocess, sys, tempfile, time, urllib.request
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'); sys.path.insert(0, ROOT + '/tools')
 import bench
 CONTROL = re.compile(r'''\bButton(\(| \{)|\bMenu \{|Toggle\(|TextField\("|Picker\("|Stepper\(|[tT]apGesture|DragGesture|KeyMenuItem\(|NSMenuItem\(title|func (mouseDown|mouseDragged|mouseUp|rightMouseDown|scrollWheel)|#selector\(NSResponder|onSubmit|onExitCommand|case (126|125|53):|StripeIcon\(|HeadIcon\(|LightButton\(name|RightClick \{|Swatch\(c|[^.]button\("|button\(s\.|  end\("|performDrag|sendAction|clickCount|styleMask|\("(Remove|Show mixer)|\.on(Drag|Drop)\b|dropDestination|draggable\(|NSDraggingSource|Slider\(''')
@@ -129,8 +129,94 @@ def quit_():
     if code is None: return False
     saved = kept(key); bench.start(FOLDER[0]); time.sleep(1); s = st()
     return r.get('ok') is True and code == 0 and float(saved or 0) == -17 and s['duck_depth'] == -42 and s['skin'] == 'PLATES' and until(lambda: names() == had)
+def frame(): return [float(x) for x in re.findall(r'-?[0-9.]+', st()['window']['frame'])]
+def near(a, b): return len(a) == len(b) and all(abs(x - y) < 1.5 for x, y in zip(a, b))
+def move():                                      # x, y = the lower left corner on the screens, as frame in GET /status says it
+    f = frame(); a = [f[0] + 40, f[1] - 30]; ok = post('/window', x=a[0], y=a[1]).get('ok') is True and until(lambda: near(frame(), a + f[2:]), 4)
+    saved = near([float(x) for x in re.findall(r'-?[0-9.]+', kept('windowFrame'))], a + f[2:])
+    bad = no('/window', x=99999, y=99999) and no('/window', x='left', y=0) and no('/window', x=True, y=0) and no('/window', x=10) and near(frame(), a + f[2:])
+    return ok and saved and bad and post('/window', x=f[0], y=f[1]).get('ok') is True and until(lambda: near(frame(), f), 4)
+def size():                                      # the upper left corner stays, as when he pulls its lower right one
+    f = frame(); top = f[1] + f[3]
+    def one(w, h): return post('/window', w=w, h=h).get('ok') is True and until(lambda: near(frame(), [f[0], top - h, w, h]), 4) and near([float(x) for x in re.findall(r'-?[0-9.]+', kept('windowFrame'))], frame())
+    ok = one(1200, 700) and one(1300, 760); now = frame()
+    return ok and all([no('/window', w=100, h=100), no('/window', w=90000, h=700), no('/window', w='x', h=700), no('/window', w=1200)]) and near(frame(), now) and one(f[2], f[3])
+def small():
+    def one(v): return post('/window', minimized=v).get('ok') is True and until(lambda: st()['window']['minimized'] is v, 6)
+    return one(True) and one(False) and st()['window']['shown'] is True and no('/window', minimized='x')
+def gear():
+    def one(v): return post('/window', settings=v).get('ok') is True and until(lambda: st()['window']['settings'] is v and any(b['id'] == 'uninstall' for b in ui()['buttons']['gear']) is v, 5)
+    return one(True) and one(False) and no('/window', settings='x') and st()['window']['settings'] is False
+def place():
+    do('window'); w = lambda: ui()['windows'][0]
+    if not windows(1) or not until(lambda: w()['loaded'], 8): return False
+    at = lambda: [float(x) for x in re.findall(r'-?[0-9.]+', w()['frame'])]; time.sleep(1); f = at()
+    ok = do('place', x=f[0] - 30, y=f[1] - 25).get('ok') is True and until(lambda: near(at(), [f[0] - 30, f[1] - 25] + f[2:]), 4); now = at()
+    bad = all(do('place', **k).get('ok') is False for k in ({}, {'x': 99999, 'y': 99999}, {'x': 'a', 'y': 1}, {'x': 5}, {'minimized': 'x'})) and at() == now
+    def one(v): return do('place', minimized=v).get('ok') is True and until(lambda: w()['minimized'] is v, 6)
+    ok = ok and one(True) and one(False); do('close'); return ok and bad and windows(0) and do('place', x=f[0], y=f[1]).get('ok') is False
+def listed(): return 'Other audio processing' in ui()['open_windows']
+def list_open(): post('/processing/window'); return until(listed) and get('/processing')['window'] is True
+def list_close():
+    post('/processing/window', shown=False); a = until(lambda: not listed()) and get('/processing')['window'] is False
+    post('/processing/window', shown=True); b = until(listed); return a and b and no('/processing/window', shown='x') and listed() and post('/processing/window', shown=False).get('ok') is True and until(lambda: not listed())
+def proc_close():
+    """two invented processors (this test's own programs, POST /bench/rivals): the ticked one ends, the other goes on"""
+    d = FOLDER[0]; open(d + '/r.c', 'w').write('#include <unistd.h>\nint main(){sleep(120);return 0;}\n'); ps = []
+    try:
+        for n in ('aamrivalA', 'aamrivalB'): subprocess.run(['cc', '-o', f'{d}/{n}', d + '/r.c'], check=True); ps.append(subprocess.Popen([f'{d}/{n}']))
+        bench.call('/bench/rivals', {'names': ['aamrivalA', 'aamrivalB']}); ids = lambda: [o['id'] for o in get('/processing')['others']]
+        if ids() != ['daemon.aamrivalA', 'daemon.aamrivalB']: return False
+        post('/processing/window'); tick = post('/processing/window', picked=['daemon.aamrivalB']).get('ok') is True and get('/processing')['picked'] == ['daemon.aamrivalB']
+        bad = no('/processing/close') and no('/processing/close', ids=[]) and no('/processing/close', ids='daemon.aamrivalA') and no('/processing/close', ids=['daemon.aamrivalA', 'nobody']) and no('/processing/window', picked=['nobody'])
+        time.sleep(0.5); bad = bad and ps[0].poll() is None and ps[1].poll() is None
+        ok = post('/processing/close', ids=['daemon.aamrivalA']).get('did') == ['stopped aamrivalA'] and until(lambda: ps[0].poll() is not None, 5)
+        return tick and bad and ok and until(lambda: ids() == ['daemon.aamrivalB'], 5) and ps[1].poll() is None and get('/processing')['done'] == ['stopped aamrivalA']
+    finally:
+        for q in ps: q.kill(); q.wait()
+        bench.call('/bench/rivals', {'names': []}); post('/processing/window', shown=False)
+def select():
+    def one(q, i): return post('/select', app=q).get('ok') is True and ui()['selected'] == i
+    ok = one(A, app()['id']) and one('master', 'master') and one(ID, ID); post('/set', app=A, db=-10)
+    bad = no('/select', app='nobody at all') and no('/select') and no('/select', app=3) and ui()['selected'] == ID
+    bench.call('/bench/key', {'code': 125}); moved = until(lambda: abs(app()['db'] + 10.5) < 0.01, 3)              # the arrow moves the fader that the route selected
+    post('/hidden', app=B, hide=True); hid = no('/select', app=B); post('/hidden', app=B, hide=False)
+    ok = ok and one('none', None); bench.call('/bench/key', {'code': 125}); time.sleep(0.5); return ok and bad and moved and hid and abs(app()['db'] + 10.5) < 0.01 and one(None, None)
+def panel():
+    def one(n): return post('/ui', panel=n).get('ok') is True and until(lambda: ui()['app'] == n and ui()['drawer'], 3)
+    post('/ui', drawer=False); ok = one(B) and kept('panelStrip') == app(B)['id'] and one('MASTER')
+    bad = no('/ui', panel='nobody at all') and no('/ui', panel=3) and ui()['app'] == 'MASTER'; return ok and bad and one(A)
+def scroll(key, word):
+    if not until(lambda: ui()[word].get('bar') and ui()[word]['content'] > ui()[word]['view'] + 20, 5): print('      no bar:', ui()[word]); return False
+    b = ui()[word]; end = b['content'] - b['view']
+    def one(v): return post('/ui', **{key: v}).get('ok') is True and until(lambda: abs(ui()[word]['at'] - v) < 1, 3)
+    ok = one(round(end / 2)) and one(end) and one(10)
+    return ok and all([no('/ui', **{key: v}) for v in (-5, end + 50, 'x', True)]) and abs(ui()[word]['at'] - 10) < 1 and one(0)
+def scroll_strips():
+    was = ui()['wish']; post('/ui', drawer=True, mixer_width=420)
+    try: return scroll('strips_at', 'strips')
+    finally: post('/ui', mixer_width=was)
+def scroll_rack():
+    post('/ui', panel=A); opened = [i for i, f in enumerate(fx()) if not f['open']]
+    for i in opened: do('toggle', i)
+    f = frame(); post('/window', w=f[2], h=480)
+    try: return scroll('rack_at', 'rack') and post('/ui', drawer=False).get('ok') is True and no('/ui', rack_at=0)
+    finally: post('/ui', drawer=True); post('/window', w=f[2], h=f[3]); [do('toggle', i) for i in opened]
+OWNER = os.path.expanduser('~/.config/mantra-e16-owner.json')
+def claim():
+    """the bench's own owner file; the real one, and the installed mixer's E16, are the same before and after"""
+    def real(): return (open(OWNER, 'rb').read(), os.stat(OWNER).st_mtime_ns) if os.path.exists(OWNER) else None
+    def his():
+        try: e = json.load(urllib.request.urlopen('http://127.0.0.1:8855/e16', timeout=5)); return {k: e.get(k) for k in ('on', 'connected', 'state', 'brightness', 'leds_muted', 'screen', 'holder', 'mine')}
+        except OSError: return None
+    was, him = real(), his(); own = bench.call('/bench/owner')['file']
+    if not own or os.path.realpath(own) == os.path.realpath(OWNER) or 'BENCH' not in own: return False
+    os.makedirs(os.path.dirname(own), exist_ok=True); json.dump({'owner': 'Somebody Else (Mantra)', 'pid': os.getpid(), 'since': ''}, open(own, 'w'))
+    held = until(lambda: get('/e16')['holder'] == 'Somebody Else (Mantra)' and get('/e16')['mine'] is False, 4)
+    bad = no('/e16', claim=False) and no('/e16', claim='x') and get('/e16')['mine'] is False
+    ok = post('/e16', claim=True).get('mine') is True and get('/e16')['mine'] is True and 'Audio Mixer' in json.load(open(own))['owner']; time.sleep(1.5)
+    return held and bad and ok and get('/e16')['mine'] is True and real() == was and his() == him
 FOLDER = []
-FRONT = {'proc-window'}                          # can take the front window from whoever sits at the Mac: only in a full run
 EXCEPTION = 'uninstall'                          # S2, 26.12.2026: any program could remove the app, so it gets no route; the only row that may say NONE
 # the order matters: a rack is filled before it is worked on
 CHECKS = {
@@ -142,21 +228,22 @@ CHECKS = {
     'in-device': lambda: refused(post('/input', device=IN)), 'out-device': lambda: refused(post('/output', device=OUT)), 'takeover': lambda: refused(post('/takeover')),
     'strip-in-rate': own_rate,
     'drawer': yes(lambda v: {'drawer': v}, '/ui', lambda: ui()['drawer']), 'split': lambda: both(lambda v: post('/ui', mixer_width=v), lambda: ui()['wish'], (420, 500)), 'split-fit': fit,
-    'proc-window': lambda: (post('/processing/window'), until(lambda: 'Other audio processing' in ui()['open_windows']))[1],
+    'proc-window': list_open, 'proc-window-close': list_close, 'proc-close': proc_close,
+    'win-move': move, 'win-size': size, 'win-min': small, 'gear': gear, 'select': select, 'panel-app': panel, 'scroll-strips': scroll_strips,
     'fader': lambda: both(lambda v: post('/set', app=A, db=v), lambda: app()['db'], (-20, 6)), 'fader-zero': lambda: both(lambda v: post('/set', app=A, db=v), lambda: app()['db'], (-20, 0)),
     'mute': yes(lambda v: {'app': A, 'mute': v}, '/set', lambda: app()['mute']), 'strip-out': out, 'colour': colour, 'colour-default': plain,
     'hide': yes(lambda v: {'app': ID, 'hide': v}, '/hidden', lambda: ID in get('/hidden')['hidden']), 'show-hidden': yes(lambda v: {'show': v}, '/hidden', lambda: get('/hidden')['shown']),
     'm-fader': lambda: both(lambda v: post('/master', db=v), lambda: round(st()['master']['db'], 1), (-12, 0)), 'm-mute': yes(lambda v: {'mute': v}, '/master', lambda: st()['master']['mute']),
     'fx-find': lambda: any('AULowpass' in e['name'] for e in get('/effects')['effects']), 'fx-add': add,
-    'fx-window': lambda: (do('window'), windows(1))[1], 'fx-window-close': lambda: (do('close'), windows(0))[1],
+    'fx-window': lambda: (do('window'), windows(1))[1], 'fx-window-close': lambda: (do('close'), windows(0))[1], 'fx-window-place': place,
     'fx-bypass': lambda: both(lambda v: do('bypass'), lambda: fx()[0]['bypass'], (True, False)),
     'rack-in': yes(lambda v: {'app': ID, 'bypass': v}, '/rack', lambda: app()['rack_bypass']), 'rack-place': lambda: both(lambda v: post('/rack', app=ID, fader=v), lambda: app()['rack_fader'], ('post', 'pre')),
     'fx-toggle': lambda: (lambda a: both(lambda v: do('toggle'), lambda: fx()[0]['open'], (not a, a)))(fx()[0]['open']),
     'snap-take': snap, 'snap-recall': recall, 'snap-rename': snap_rename, 'snap-update': snap_update, 'snap-delete': snap_delete, 'snap-undo': snap_undo,
     'fx-second': lambda: (post('/fx', app=A, add='AUHipass'), until(lambda: len(fx()) == 2))[1],
-    'fx-up': lambda: order('up', 1), 'fx-down': lambda: order('down', 0), 'fx-undo': undo,
+    'scroll-rack': scroll_rack, 'fx-up': lambda: order('up', 1), 'fx-down': lambda: order('down', 0), 'fx-undo': undo,
     'fx-remove': lambda: (lambda n: (do('remove', 1), until(lambda: names() == n[:1]))[1])(names()), 'fx-sidechain': key,
-    'e16-light': lambda: light('brightness'), 'e16-leds': lambda: light('leds_muted'), 'e16-screen': lambda: light('screen'), 'e16-knobs': knob, 'quit': quit_}
+    'e16-light': lambda: light('brightness'), 'e16-leds': lambda: light('leds_muted'), 'e16-screen': lambda: light('screen'), 'e16-claim': claim, 'e16-knobs': knob, 'quit': quit_}
 HELP = {'fx-second'}                              # a step of the walk, no row
 def paper(table):
     known = {}
@@ -171,10 +258,11 @@ def missing(r): return 'MISSING' in r['route']
 def walk(table, only):
     by = {r['id']: r for r in table}; post('/bench/size', w=1400, h=800); post('/bench/master', settable=True, can_mute=True); time.sleep(1)
     for i, f in CHECKS.items():
-        if only and (i in FRONT or (i in by and missing(by[i]) and i not in only)): print(f'--    {i}: not in this gate'); continue
+        if only and i in by and missing(by[i]) and i not in only: print(f'--    {i}: not in this gate'); continue
         called.clear(); why = ''
         try: ok = bool(f())
         except Exception as e: ok, why = False, repr(e)
+        if ok and bench.call('/bench/windows')['active']: ok, why = False, 'the bench is the active app: it took the front window'
         want = re.findall(r'(?:GET|POST) /[a-z0-9/]+', by[i]['route'].split('MISSING')[0]) if i in by else []
         if i in by and missing(by[i]): ok, why = False, why or 'the table has no route for it'
         check(ok and all(w in called for w in want), f'{i}: {by[i]["function"] + ", " + by[i]["route"] if i in by else "one more plug-in"}', why or f'called {sorted(set(called))}')

@@ -75,6 +75,7 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         init(_ s: Strip, _ u: FXUnit, _ window: NSWindow) { self.s = s; self.u = u; self.window = window; title = NSTextField(labelWithString: window.title) }
     }
     private var wins: [UUID: Win] = [:]
+    func window(_ u: FXUnit) -> NSWindow? { wins[u.id]?.window }       // v75
     var units: [FXUnit] { wins.values.map(\.u) }
 
     override init() {
@@ -194,7 +195,7 @@ final class PluginWindows: NSObject, NSWindowDelegate {
             let i = x.s.fx.firstIndex { $0 === x.u } ?? -1
             return (x.s.name, i, ["title": x.window.title, "app": x.s.name, "index": i, "frame": NSStringFromRect(x.window.frame),
                                   "view": x.guest.view.map { NSStringFromRect($0.frame) } ?? "", "loaded": x.guest.view?.window === x.window,
-                                  "visible": x.window.isVisible, "level": x.window.level.rawValue])
+                                  "visible": x.window.isVisible, "minimized": x.window.isMiniaturized, "level": x.window.level.rawValue])
         }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
     }
 }

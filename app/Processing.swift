@@ -13,16 +13,20 @@ struct Rival: Identifiable, Hashable {
 }
 
 extension Mixer {
+    private func runs(_ name: String) -> Bool {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); p.arguments = ["-x", name]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit(); return p.terminationStatus == 0
+    }
     /// what else is processing sound right now
     func rivalsNow() -> [Rival] {
+        if Bench.on { return Bench.rivals.filter { runs($0.name) } }        // v75: the bench never lists, so never closes, a real one
         var out: [Rival] = []
         for a in NSWorkspace.shared.runningApplications {
             if let n = Self.rivals[a.bundleIdentifier ?? ""] { out.append(Rival(id: "app.\(a.processIdentifier)", name: n, detail: "app, pid \(a.processIdentifier)", kind: .app(a.processIdentifier))) }
         }
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep"); p.arguments = ["-x", "arkaudiod"]
-        let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
-        if (try? p.run()) != nil { p.waitUntilExit(); if p.terminationStatus == 0 {
-            out.append(Rival(id: "daemon.arkaudiod", name: "arkaudiod", detail: "the audio router left by Rogue Amoeba apps", kind: .daemon("arkaudiod"))) } }
+        if runs("arkaudiod") { out.append(Rival(id: "daemon.arkaudiod", name: "arkaudiod", detail: "the audio router left by Rogue Amoeba apps", kind: .daemon("arkaudiod"))) }
         CFPreferencesAppSynchronize("community.auroville.voiceengine" as CFString)
         let duck = (CFPreferencesCopyAppValue("duckOthers" as CFString, "community.auroville.voiceengine" as CFString) as? Bool) ?? true
         if duck { out.append(Rival(id: "duck.voiceengine", name: "Voice Engine's own duck", detail: "it lowers other apps itself; this mixer can do it instead", kind: .duck)) }
@@ -49,11 +53,27 @@ extension Mixer {
     }
 }
 
+/// v75: what the list shows and which are ticked: one state for the window and the API
+final class ProcessingList: ObservableObject {
+    static let shared = ProcessingList()
+    @Published var list: [Rival] = []
+    @Published var picked: Set<String> = []
+    @Published var done: [String] = []
+    func reload() { list = Mixer.shared.rivalsNow(); picked = picked.intersection(Set(list.map(\.id))) }
+    /// close these and no other; the list is read again when they have had time to go
+    @discardableResult func close(_ ids: Set<String>) -> [String] {
+        done = Mixer.shared.close(list.filter { ids.contains($0.id) })
+        picked = []
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.reload() }
+        return done
+    }
+}
+
 struct ProcessingView: View {
-    @ObservedObject var m = Mixer.shared
-    @State private var list: [Rival] = []
-    @State private var picked: Set<String> = []
-    @State private var done: [String] = []
+    @ObservedObject var p = ProcessingList.shared
+    private var list: [Rival] { p.list }
+    private var picked: Set<String> { p.picked }
+    private var done: [String] { p.done }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("OTHER AUDIO PROCESSING").font(.system(size: 14, weight: .semibold, design: .rounded)).tracking(0.5).foregroundStyle(K.accent)
@@ -62,7 +82,7 @@ struct ProcessingView: View {
                     .font(.system(size: 13)).foregroundStyle(K.ink).fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(list) { r in
-                    Toggle(isOn: Binding(get: { picked.contains(r.id) }, set: { if $0 { picked.insert(r.id) } else { picked.remove(r.id) } })) {
+                    Toggle(isOn: Binding(get: { picked.contains(r.id) }, set: { if $0 { p.picked.insert(r.id) } else { p.picked.remove(r.id) } })) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(r.name).font(.system(size: 13, weight: .semibold))
                             Text(r.detail).font(.system(size: 11)).foregroundStyle(K.dim)
@@ -73,15 +93,11 @@ struct ProcessingView: View {
             }
             Spacer(minLength: 0)
             HStack {
-                Button("Refresh") { reload() }
+                Button("Refresh") { p.reload() }
                 Spacer()
                 if !list.isEmpty {
-                    Button(picked.count == list.count ? "Select none" : "Select all") { picked = picked.count == list.count ? [] : Set(list.map(\.id)) }
-                    Button("Close selected (\(picked.count))") {
-                        done = m.close(list.filter { picked.contains($0.id) })
-                        picked = []
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { reload() }
-                    }.keyboardShortcut(.defaultAction).disabled(picked.isEmpty)
+                    Button(picked.count == list.count ? "Select none" : "Select all") { p.picked = picked.count == list.count ? [] : Set(list.map(\.id)) }
+                    Button("Close selected (\(picked.count))") { p.close(picked) }.keyboardShortcut(.defaultAction).disabled(picked.isEmpty)
                 } else {
                     Button("Close") { ProcessingWindow.shared.close() }.keyboardShortcut(.defaultAction)
                 }
@@ -89,22 +105,28 @@ struct ProcessingView: View {
         }
         .padding(18).frame(minWidth: 380, minHeight: 200)
         .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).background(K.stripFill)
-        .onAppear { reload() }
+        .onAppear { p.reload() }
     }
-    private func reload() { list = m.rivalsNow(); picked = picked.intersection(Set(list.map(\.id))) }
 }
 
 final class ProcessingWindow {
     static let shared = ProcessingWindow()
     private var window: NSWindow?
+    var shown: Bool { window?.isVisible ?? false }
     func show() {
-        if let w = window { w.contentView = NSHostingView(rootView: ProcessingView()); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        if !shown { ProcessingList.shared.done = []; ProcessingList.shared.picked = [] }
+        if let w = window { w.contentView = NSHostingView(rootView: ProcessingView()); front(w); return }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = "Other audio processing"; w.isReleasedWhenClosed = false; w.level = .floating
+        w.title = "Other audio processing"; w.isReleasedWhenClosed = false; w.level = Bench.on ? .normal : .floating
         w.identifier = NSUserInterfaceItemIdentifier("aam.processing")
         w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true        // one title only: the view draws its own
         w.contentView = NSHostingView(rootView: ProcessingView()); w.center()
-        window = w; w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        window = w; front(w)
+    }
+    /// v75: the bench never comes forward (it activated itself here, and took the front window from him)
+    private func front(_ w: NSWindow) {
+        if Bench.on { w.orderBack(nil); return }
+        w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
     func close() { window?.orderOut(nil) }
 }

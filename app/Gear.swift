@@ -34,7 +34,8 @@ struct GearButton<Content: View>: View {
             .help("Settings")
             .accessibilityElement(children: .ignore).accessibilityLabel("Settings").accessibilityIdentifier("settings")
             .accessibilityAddTraits(.isButton).accessibilityAction(.default) { shown.toggle() }
-            .onReceive(NotificationCenter.default.publisher(for: .openGear)) { _ in shown = true }      // "Settings…" of a menu
+            .onReceive(NotificationCenter.default.publisher(for: .openGear)) { n in shown = n.object as? Bool ?? true }      // "Settings…" of a menu; false closes it
+            .onChange(of: shown) { GearState.shown = shown }.onDisappear { GearState.shown = false }
             .popover(isPresented: $shown, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Settings").font(.system(size: 13, weight: .semibold))
@@ -49,6 +50,8 @@ struct GearButton<Content: View>: View {
             }
     }
 }
+/// is the gear open: for an app's API
+enum GearState { static var shown = false }
 /// post it to open the gear from anywhere in the app
 extension Notification.Name { static let openGear = Notification.Name("mantra.gear.open") }
 extension GearButton where Content == EmptyView {

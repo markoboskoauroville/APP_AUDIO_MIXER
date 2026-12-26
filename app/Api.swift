@@ -85,10 +85,10 @@ final class Api {
         return Req(method: first[0].uppercased(), path: comps?.path ?? first[1], query: qs, headers: h, body: obj)
     }
 
-    private func json(_ o: Any, _ code: Int = 200) -> (Int, String, Data) {
+    func json(_ o: Any, _ code: Int = 200) -> (Int, String, Data) {
         (code, "application/json", (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .prettyPrinted])) ?? Data("{}".utf8))
     }
-    private func fail(_ m: String, _ code: Int = 400) -> (Int, String, Data) { json(["ok": false, "error": m], code) }
+    func fail(_ m: String, _ code: Int = 400) -> (Int, String, Data) { json(["ok": false, "error": m], code) }
 
     // MARK: routes
 
@@ -107,6 +107,7 @@ final class Api {
         let e = E16Link.shared
         let t1 = E16Link.sentLog.last?.0 ?? 0
         return ["on": e.on, "connected": e.connected, "state": e.state, "brightness": e.brightness, "leds_muted": e.ledsMuted, "led_level": e.ledLevel, "screen": e.screen,
+                "holder": E16Hub.shared.holder ?? "", "mine": E16Hub.shared.mine,                            // v75
                 "sent": E16Link.sentLog.suffix(8).map { ["ago_s": ($0.0 - t1).rounded(toPlaces: 3), "what": $0.1, "bytes": $0.2] as [String: Any] }]
     }
     private func updateState() -> [String: Any] { ["state": Updater.state, "latest": Updater.latest, "looked": Updater.looked, "text": UpdateLine.shared.text] }
@@ -143,7 +144,7 @@ final class Api {
                 "latency": Latency.shared.drawn,                                                                   // v71
                 "front": StripMenu.drawn(), "menu": Bench.menu, "menu_more": Bench.menuMore,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
-                "window": NSStringFromSize(w), "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
+                "window": NSStringFromSize(w), "selected": Selection.shared.id ?? NSNull() as Any, "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
                 "strips": bar(MixScroll.live, up: false), "rack": bar(h.scroll, up: true), "cards": cards, "windows": PluginWindows.shared.json, "chooser": ChooserModel.live?.json ?? [:] as [String: Any],
                 "racks": m.rackStrips.map(RackSizes.json),
                 "slots": m.rackStrips.flatMap { s in s.fx.map { u -> [String: Any] in
@@ -174,22 +175,24 @@ final class Api {
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: place, x, y, minimized} (its own window, frame in GET /ui windows, v75) or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
                          "POST /rack": "{app: name, id or master, bypass?: bool, fader?: pre | post}  bypass: the whole rack of a strip out of the sound or back in, every plug-in keeps its own bypass (v65); fader: the whole rack before or after the strip's fader (v68)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the In button (on, fill, works) and the arrow under the slots (v67), the open plug-in chooser: typed, rows, marked (v58), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
-                         "GET /processing": "what else is processing the sound right now",
-                         "POST /processing/window": "open the list of other audio processing, to pick what to close (the button under the gear)",
-                         "POST /ui": "{mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
+                         "GET /processing": "what else is processing the sound right now; window: the list is open, picked: ticked in it, done: what the last close did (v75)",
+                         "POST /processing/window": "{shown?: bool, picked?: [ids]}  open or close the list of other audio processing (the button under the gear); picked = ticked in it (v75)",
+                         "POST /processing/close": "{ids: [ids of GET /processing]}  close only these, as Close selected does (v75)",
+                         "POST /select": "{app: name, id, master or none}  the strip that the arrows and the wheel move; GET /ui has selected (v75)",
+                         "POST /ui": "{panel?: name, id or master: whose rack is shown; strips_at?, rack_at?: points from the start, at in GET /ui strips and rack, alone in their call (v75); mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
                          "GET /status": "version, duck state and depth, skin, update, permission text, window {shown, top}, master, e16",
                          "POST /master": "{db?: -60 (-inf) ... +12, volume?: 0...1, mute?: bool}  MASTER as a dB fader (v33): up to 0 dB the Mac's volume (0 dB = 100 %), above 0 dB the volume stays at 100 % and every app gets the extra gain",
                          "GET /e16": "the OXI E16: on, connected, LED brightness, and what it shows (title, 16 labels, 16 rings)",
-                         "POST /e16": "{brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
+                         "POST /e16": "{claim?: true (this app takes the E16, as a click on E16; holder and mine in GET /e16, v75), brightness?: 0.01...1 (0 = mute), leds_muted?: bool (every LED dark), screen?: bool or 0 | 1 (off = screen cleared)}  the E16 is always on (v27)",
                          "POST /e16/inject": "{bytes: [status, data1, data2], test?: bool}  as if the E16 sent it; test = measure even while another app holds the E16 (v49)",
                          "GET /e16/latency": "turn -> main thread -> fader moving -> fader there -> ring sent: median / p95 / max ms, and the fader's step sequence (v49)",
                          "POST /e16/latency/reset": "forget the measured turns (v49)",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
-                         "POST /window": "{shown?: bool, top?: bool}  the mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all"])
+                         "POST /window": "{shown?, top?, minimized?, settings?: bool; x, y and / or w, h: points}  x, y: the lower left corner on the screens, w, h: the whole window (its upper left corner stays), frame in GET /status; settings: the gear open or closed (v75). The mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/rates"):
             func one(_ d: OutDev) -> [String: Any] {
@@ -215,7 +218,7 @@ final class Api {
             return json(["ok": abs(now - want) < 0.5, "rate": Int(now), "note": m.rateLine])
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "skin": SkinStore.shared.id.rawValue, "update": updateState(), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
-                         "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? ""] as [String: Any],
+                         "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? "", "minimized": Shell.shared.window?.isMiniaturized ?? false, "settings": GearState.shown] as [String: Any],
                          "latency": Latency.shared.short, "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json, "input_level": InputLevel.shared.json,
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit, "menus": StripMenu.opened],
                          "hidden": ["shown": m.showHidden, "ids": m.hidden.sorted()] as [String: Any]])
@@ -239,6 +242,10 @@ final class Api {
             return json(o)
         case ("POST", "/e16"):
             let e = E16Link.shared
+            if let c = r.body["claim"] {                                    // v75: the click on E16
+                guard c as? Bool == true else { return fail("claim: true (another app takes it by its own badge)") }
+                if !E16Hub.shared.mine { E16Hub.shared.claim() }
+            }
             if let b = r.body["brightness"] as? NSNumber { e.setBrightness(b.doubleValue) }
             if let sc = r.body["screen"] as? NSNumber { e.setScreen(sc.doubleValue) }
             if let m = r.body["leds_muted"] as? Bool { e.setLedsMuted(m) }
@@ -284,10 +291,8 @@ final class Api {
             else { return fail("rgb: [r, g, b] (0-127 each) or default: true") }
             return json(["ok": true, "app": id, "colour": m.rgb7(id), "colour_custom": m.custom(id)])
         case ("POST", "/window"):
-            let sh = Shell.shared
-            if let d = r.body["shown"] as? Bool { if d { sh.showWindow() } else { sh.hide() } }
-            if let t = r.body["top"] as? Bool { sh.setOnTop(t) }
-            return json(["ok": true, "shown": sh.shown, "top": sh.onTop])
+            return windowRoute(r.body)
+        case ("POST", "/select"): return selectRoute(r.body)          // v75
         case ("POST", "/set"):
             guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
             m.set(s, db: (r.body["db"] as? NSNumber)?.floatValue, mute: r.body["mute"] as? Bool)
@@ -364,6 +369,7 @@ final class Api {
             }
             if let act = r.body["do"] as? String, i >= 0, i < s.fx.count {
                 let u = s.fx[i]
+                if act == "place" { return placeRoute(u, r.body) ?? json(["ok": true, "app": strip(s)]) }     // v75
                 if act == "sidechain" {                                          // v56
                     guard u.key.able else { return fail("\(u.short) has no sidechain input", 409) }
                     guard let n = r.body["from"] as? String, !n.isEmpty else { return fail("from: a strip's name, or none") }
@@ -377,7 +383,7 @@ final class Api {
                 else if act == "window" { PluginWindows.shared.open(s, u) } else if act == "close" { PluginWindows.shared.close(u) }
                 else if act == "toggle" { m.toggleOpen(s, u) } else if act == "up" || act == "down" { m.moveEffect(s, u, by: act == "up" ? -1 : 1) }
                 else if act == "snapshot" { m.takeSnapshot(u) } else if act == "recall", let n = r.body["name"] as? String { m.recallPreset(u, n) }
-                else { return fail("do: window, close, open, toggle, bypass, remove, up, down, snapshot, recall (with name), sidechain (with from)") }
+                else { return fail("do: window, close, place (with x, y, minimized), open, toggle, bypass, remove, up, down, snapshot, recall (with name), sidechain (with from)") }
             }
             if r.body["do"] as? String == "undo" { guard m.undoRemove(s) else { return fail("nothing to undo") } }
             return json(["ok": true, "app": strip(s)])
@@ -390,6 +396,7 @@ final class Api {
             return json(["ok": true, "app": s.id, "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre"])
         case ("GET", "/ui"): return json(uiState())
         case ("POST", "/ui"):
+            if let no = uiMore(r.body) { return no }                        // v75
             if let w = r.body["mixer_width"] as? NSNumber { SplitStore.shared.set(max(1, CGFloat(w.doubleValue)), keep: true) }
             if r.body["fit_strips"] as? Bool == true { SplitStore.shared.fitStrips() }
             if let d = r.body["drawer"] as? Bool { m.drawerOpen = d }
@@ -397,8 +404,9 @@ final class Api {
         case ("POST", let p) where Bench.on && p.hasPrefix("/bench/"), ("GET", let p) where Bench.on && p.hasPrefix("/bench/"):
             return json(Bench.route(p, r.body))
         case ("POST", "/takeover"): return json(["ok": true, "did": m.takeOver()])
-        case ("GET", "/processing"): return json(["others": m.rivalsNow().map { ["id": $0.id, "name": $0.name, "detail": $0.detail] }])
-        case ("POST", "/processing/window"): DispatchQueue.main.async { ProcessingWindow.shared.show() }; return json(["ok": true])
+        case ("GET", "/processing"): return json(["others": m.rivalsNow().map { ["id": $0.id, "name": $0.name, "detail": $0.detail] }, "window": ProcessingWindow.shared.shown, "picked": ProcessingList.shared.picked.sorted(), "done": ProcessingList.shared.done])
+        case ("POST", "/processing/window"): return processingWindow(r.body)
+        case ("POST", "/processing/close"): return processingClose(r.body)                                // v75
         default: return fail("unknown route; GET / lists them", 404)
         }
     }

@@ -26,13 +26,21 @@ enum Bench {
     /// the bench sets the rate of a BlackHole and of nothing else
     static func maySet(_ uid: String) -> Bool { !on || uid.hasPrefix("BlackHole") }
     static func launch() {
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.accessory); ownE16()
         UpdateLine.shared.start(); Updater.onNewer = { _, _, _ in }       // v74: a look for an update is real, but the bench installs nothing
         Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
     }
     static func window(_ w: NSWindow) {
         if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
         w.orderBack(nil); Shell.shared.enforceOneTitle(); InputLevel.shared.shown(true); OutputLevel.shared.shown(true)
+    }
+    static var rivals: [Rival] = []
+    /// v75: who holds the E16 is on the bench a file of its own, and nobody is told: his real E16 and the installed mixer never hear of it
+    private static func ownE16() {
+        let dir = NSHomeDirectory() + "/Library/Application Support/Application Audio Mixer BENCH"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        E16Owner.file = dir + "/e16-owner.json"; E16Owner.quiet = true
+        E16Hub.shared.start(app: APP_NAME)
     }
     /// v63: the pids a test wants scanned (POST /bench/look {pids}); they become strips, never tapped (build() holds back)
     static var look: Set<pid_t> = []
@@ -159,6 +167,10 @@ enum Bench {
             if let on = b["settable"] as? Bool { ms.settable = on }
             if let on = b["can_mute"] as? Bool { ms.canMute = on }
             return ["ok": true, "asked_output": askedOut]
+        case "/bench/rivals":                                      // v75: {names: programs of the test itself, aamrival...}: the only "other processing" the bench knows
+            rivals = (b["names"] as? [String] ?? []).filter { $0.hasPrefix("aamrival") }.map { Rival(id: "daemon." + $0, name: $0, detail: "a test's own program", kind: .daemon($0)) }
+            return ["ok": true]
+        case "/bench/owner": return ["ok": true, "file": E16Owner.file]        // v75: the bench's own E16 owner file
         case "/bench/input":
             let u = b["uid"] as? String ?? ""; input = u.isEmpty ? nil : u; Inputs.shared.refresh(); Mixer.shared.applyRememberedRates()
             return ["ok": true, "input": Inputs.shared.def]

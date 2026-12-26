@@ -18,7 +18,8 @@ import SwiftUI
 import AppKit
 
 enum E16Owner {
-    static let file = NSHomeDirectory() + "/.config/mantra-e16-owner.json"
+    static var file = NSHomeDirectory() + "/.config/mantra-e16-owner.json"      // var: a test copy of an app points it at a file of its own
+    static var quiet = false                                                    // true only in a test copy: no other app is told
     static let changed = Notification.Name("mantra.e16.changed")
     /// the app that holds the E16 when nobody was chosen (its behaviour before the badge, kept until Marko says otherwise)
     static let defaultApp = "Application Audio Mixer (Mantra)"
@@ -55,7 +56,7 @@ enum E16Owner {
     static func release(_ app: String) {
         if named()?.name == app { try? FileManager.default.removeItem(atPath: file); post() }
     }
-    static func post() { DistributedNotificationCenter.default().postNotificationName(changed, object: nil, userInfo: nil, deliverImmediately: true) }
+    static func post() { if quiet { return }; DistributedNotificationCenter.default().postNotificationName(changed, object: nil, userInfo: nil, deliverImmediately: true) }
 }
 
 /// THE TAG (Marko, 14.12.2026: "on my E16, I should see who is taking the E16 ... in the first row ... at the right corner
