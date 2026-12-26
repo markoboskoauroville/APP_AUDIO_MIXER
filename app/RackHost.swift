@@ -241,6 +241,14 @@ extension Mixer {
     func loadView(_ u: FXUnit) {
         guard u.vc == nil, !u.loading else { return }
         u.loading = true
+        makeView(u, tries: 0)
+    }
+    /// v70: never two interfaces of one plug-in at a time. The old one lives until its turn of the run loop has ended; a new one made before that
+    /// shares what the old one then tears down, and soothe3 took the whole app with it (signal 11, v69).
+    private func makeView(_ u: FXUnit, tries: Int) {
+        if u.old != nil, tries < 200 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.makeView(u, tries: tries + 1) }; return }
+        guard !u.gone else { u.loading = false; return }
+        if u.old != nil { NSLog("AAM: the old interface of %@ is still held after 2 s", u.name) }
         let own = Self.factoryView(u.unit); u.fresh = own != nil
         func ask(_ got: @escaping (NSViewController?) -> Void) { if let own { got(own) } else { u.au.requestViewController(completionHandler: got) } }
         ask { vc in

@@ -97,6 +97,12 @@ def one(name, rounds, pid, shots, d):
         f(); time.sleep(0.6); v = seen(rack, pid, keep('rack_after')); check(v > FULL and plug() == first['size'], f'{name}: in the rack after {how}', v)
     do('remove'); time.sleep(0.6); call('/fx', {'app': APP, 'do': 'undo'}); time.sleep(0.6)
     v = seen(rack, pid, keep('rack_undo')); check(v > FULL and plug() == first['size'], f'{name}: in the rack after remove and undo', v)
+    # quick swaps, rack to window to rack: v69 made the new interface before the old one was gone, and soothe3 took the app with it (5 to 8 swaps)
+    try:
+        for g in [0, .02, .1, .3, .7, 1.2] * 3:
+            for w in ('open', 'window', 'close'): do(w); time.sleep(g)
+        v = seen(rack, pid, keep('rack_quick')); check(v > FULL and plug() == first['size'], f'{name}: 18 quick swaps, alive and drawn', v)
+    except Exception as e: check(False, f'{name}: 18 quick swaps', 'THE APP DIED ' + repr(e)); raise
     do('remove'); call('/ui', {'drawer': False}); until(lambda: not fx())
 
 def main(shots, d):

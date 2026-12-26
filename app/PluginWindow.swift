@@ -58,7 +58,7 @@ final class PluginGuest {
     func retire(_ u: FXUnit) {
         guard let v = view else { return }
         drop()
-        if u.fresh, u.vc?.view === v { u.vc = nil }
+        if u.fresh, u.vc?.view === v { u.old = v; u.vc = nil }
     }
 }
 

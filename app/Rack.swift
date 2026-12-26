@@ -22,6 +22,7 @@ final class FXUnit: ObservableObject, Identifiable {
     var keyName = ""                              // and that strip's name, for when its app is not running
     var inited = false
     var vc: NSViewController?
+    weak var old: NSView?                         // v70: the interface let go last, until it is really gone (Mixer.loadView)
     var fresh = false                             // v69: `vc` came from the unit's own view factory, which makes a new one for every opening
     @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
