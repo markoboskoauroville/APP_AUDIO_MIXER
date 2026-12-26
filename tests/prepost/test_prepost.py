@@ -10,6 +10,7 @@ A, B = 'Google Chrome', 'djay Pro'
 IDS = {A: 'bench.0', B: 'bench.1', 'MASTER': 'master'}
 PRE, POST = 'Rack before the fader (PRE)', 'Rack after the fader (POST)'      # the menu names what a click does
 G = 10 ** (-12 / 20)
+ORANGE = [0xD2, 0x69, 0x1E]                            # v72 (AAM-B2): PRE and POST in dark orange
 fails = []
 def check(ok, what, seen=''):
     print(('ok    ' if ok else 'FAIL  ') + what + ('' if ok else f'  {seen}'), flush=True)
@@ -45,9 +46,10 @@ def main(d, shots):
     for n in (A, B, 'MASTER'):
         r = drawn(n); i, p, a = r.get('in') or {}, r.get('place') or {}, r.get('arrow') or {}
         check(button(n) is not None and button(n)['title'] == 'PRE' and fader(n) == 'pre', f'{n}: a button PRE is drawn, the chain is before the fader', button(n))
-        check(bool(p) and i['x'] + i['w'] <= p['x'] and p['x'] + p['w'] <= a['x'] and p['y'] == i['y'] and a['x'] + a['w'] - i['x'] <= r['slots'][0]['w'], f'{n}: In, PRE, the arrow: one row, inside the strip', (i, p, a, r['slots'][0]))
-        for k, b in (('In', i), ('PRE', p)):
-            check(b.get('works') is False and b.get('solid') is False and ratio(b['ink'], b['ground']) >= 4.5, f'{n}: empty rack: {k} is an outline and plainly readable', b)
+        check(bool(p) and a['x'] + a['w'] <= i['x'] and i['x'] + i['w'] <= p['x'] and p['y'] == i['y'] and p['x'] + p['w'] - a['x'] <= r['slots'][0]['w'], f'{n}: the arrow, In, PRE: one row, inside the strip', (i, p, a, r['slots'][0]))
+        for k, b, solid in (('In', i, True), ('PRE', p, False)):          # v72: In looks as his picture also on an empty rack
+            check(b.get('works') is False and b.get('solid') is solid and ratio(b['ink'], b['ground']) >= (2.9 if k == 'In' else 4.5), f'{n}: empty rack: {k} is {"filled" if solid else "an outline"} and plainly readable', b)
+        check([round(255 * v) for v in p.get('fill', [])] == ORANGE, f'{n}: PRE is dark orange', p.get('fill'))
     click(B); check(fader(B) == 'pre' and POST in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (fader(B), menu(B)))
     if shots: bench.shot(shots + '/empty.png')
 
@@ -83,7 +85,7 @@ def main(d, shots):
         for how, do in ways.items():
             for w in ('post', 'pre'):
                 do(n, w); time.sleep(0.3); p = drawn(n)['place']; m = menu(n)[0]
-                check(fader(n) == w and button(n)['title'] == w.upper() and p['solid'] is True and p['works'] is True and (PRE if w == 'post' else POST) in m and (POST if w == 'post' else PRE) not in m, f'{n}, {how}: {w.upper()} in the state, on the button and in the menu', (fader(n), button(n), p, m))
+                check([round(255 * v) for v in p['fill']] == ORANGE and fader(n) == w and button(n)['title'] == w.upper() and p['solid'] is True and p['works'] is True and (PRE if w == 'post' else POST) in m and (POST if w == 'post' else PRE) not in m, f'{n}, {how}: {w.upper()} in the state, on the button and in the menu', (fader(n), button(n), p, m))
                 check(fader(other) == 'pre' and fader(B) == 'pre', f'{n}, {how}: no other rack moves')
                 if shots and how == 'a click' and w == 'post' and n == 'MASTER': click(A); bench.shot(shots + '/post.png'); click(A)
     if shots: bench.shot(shots + '/pre.png')

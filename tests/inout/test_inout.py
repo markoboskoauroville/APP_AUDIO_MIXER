@@ -9,7 +9,7 @@ from bench import call
 A, B = 'Google Chrome', 'djay Pro'
 IDS = {A: 'bench.0', B: 'bench.1', 'MASTER': 'master'}
 OFF, ON = 'Bypass rack', 'Enable rack'
-GREEN, WHITE = [0x33, 0xD1, 0x7A], [255, 255, 255]
+AMBER, WHITE, TEXT = [0xA9, 0x84, 0x03], [255, 255, 255], [0xF3, 0xEE, 0xDB]      # v72 (AAM-B2): his picture of In
 DRY = (60 - 20) / 60                   # the bench's sine has the peak 0.1 = -20 dB; the meter goes from -60 dB (0) to 0 dB (1)
 fails = []
 def check(ok, what, seen=''):
@@ -30,6 +30,14 @@ def level(n):
 def slots(n): return [s['fill'] for s in call('/ui')['slots'] if s['app'] == n]
 def drawn(n): return next(r for r in call('/ui')['racks'] if r['app'] == n)
 def lamp(n): return [round(255 * v) for v in (drawn(n).get('in') or {}).get('fill', [])]
+def rgb(n, k): return [round(255 * v) for v in (drawn(n).get('in') or {}).get(k, [])]
+def place(n):
+    """In on the middle of its strip, the arrow left of it, PRE right of it, as the window has them"""
+    s = next(s for s in call('/ui')['front'] if s['name'] == n); b = button(n); r = drawn(n)
+    i, p, a = r.get('in') or {}, r.get('place') or {}, r.get('arrow') or {}
+    off_by = b[0]['x'] - s['x'] - s['w'] / 2 if b else None
+    check(off_by is not None and abs(off_by) <= 1, f"{n}, {len(r['slots']) - 1} plug-ins: In stands in the horizontal centre of the strip", off_by)
+    check(bool(i) and bool(p) and bool(a) and a['x'] + a['w'] <= i['x'] and i['x'] + i['w'] <= p['x'], f"{n}, {len(r['slots']) - 1} plug-ins: the arrow left, then In, then PRE", (a, i, p))
 def buttons(): return call('/ui')['buttons']['front']
 def button(n): return [b for b in buttons() if b['id'] == 'rack-in.' + IDS[n]]
 def click(n):
@@ -41,8 +49,8 @@ def menu(n, **k):
 def same(n, out, how):
     """state, lamp and menu entry say the same"""
     m = menu(n)[0]
-    check(off(n) is out and lamp(n) == (WHITE if out else GREEN) and (ON if out else OFF) in m and (OFF if out else ON) not in m,
-          f'{n}, {how}: chain {"out, white" if out else "in, green"}, the menu says {ON if out else OFF}', (off(n), lamp(n), m))
+    check(off(n) is out and lamp(n) == (WHITE if out else AMBER) and (drawn(n)['in']['solid'] is not out) and rgb(n, 'ink') == (WHITE if out else TEXT) and (ON if out else OFF) in m and (OFF if out else ON) not in m,
+          f'{n}, {how}: chain {"out, a white outline" if out else "in, filled amber"}, the menu says {ON if out else OFF}', (off(n), lamp(n), drawn(n)['in'], m))
 
 def main(shots):
     call('/ui', {'drawer': False}); call('/bench/size', {'w': 900, 'h': 700}); time.sleep(1)
@@ -50,13 +58,14 @@ def main(shots):
         b = button(n); check(len(b) == 1 and b[0]['title'] == 'In', f'{n}: one button In is drawn', b)
         r = drawn(n); i, a = r.get('in') or {}, r.get('arrow') or {}
         check(a.get('points') == 'up' and a.get('w', 0) > 0, f'{n}: the arrow up is drawn', a)
-        check(bool(i) and bool(a) and i['x'] + i['w'] <= a['x'] and abs(i['y'] + i['h'] / 2 - a['y'] - a['h'] / 2) < 1.5, f'{n}: beside In, in its row', (i, a))
-        check(bool(a) and a['x'] + a['w'] <= r['slots'][0]['w'] - 6, f'{n}: the row fits the strip (PRE/POST stands in it since v68)', (i, a, r['slots'][0]))
+        place(n)
+        check(bool(i) and bool(a) and a['x'] + a['w'] <= i['x'] and abs(i['y'] + i['h'] / 2 - a['y'] - a['h'] / 2) < 1.5, f'{n}: beside In, in its row', (i, a))
+        check(bool(a) and r['place']['x'] + r['place']['w'] - a['x'] <= r['slots'][0]['w'], f'{n}: the row fits the strip (PRE/POST stands in it since v68)', (i, a, r['slots'][0]))
         check(bool(i) and i['y'] > r['slots'][0]['y'], f'{n}: under the slots', (i, r['slots'][0]))
     check(not [b for b in buttons() if b['id'] == 'strip-plugin-add' or b['title'] in ('+ FX', 'Add a plug-in')], '+ FX is gone')
 
     # an empty rack: the button is there and does nothing, as the menu entry
-    click(B); check(off(B) is False and lamp(B) == GREEN and OFF in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (off(B), menu(B)))
+    click(B); check(off(B) is False and lamp(B) == AMBER and OFF in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (off(B), menu(B)))
 
     # the empty slot still adds
     e = [b for b in buttons() if b['id'] == 'strip-empty-slot']; e.sort(key=lambda b: b['x'])
@@ -72,6 +81,20 @@ def main(shots):
     for a in (A, 'master'): call('/fx', {'app': a, 'index': 1, 'do': 'bypass'})
     time.sleep(1); wet, lit = level(A), {n: slots(n) for n in (A, 'MASTER')}
     if shots: bench.shot(shots + '/in.png')
+
+    for n in (A, B, 'MASTER'): place(n)
+    for units in (1, 3, 6):                                   # v72: the row does not move with the length of the chain
+        while len(rack(A)['fx']) < units:
+            k = len(rack(A)['fx']); call('/fx', {'app': A, 'add': 'AULowpass'}); until(lambda: len(rack(A)['fx']) == k + 1)
+        while len(rack(A)['fx']) > units:
+            k = len(rack(A)['fx']); call('/fx', {'app': A, 'index': k - 1, 'do': 'remove'}); until(lambda: len(rack(A)['fx']) == k - 1)
+        time.sleep(0.6); place(A)
+        if shots: bench.shot(f'{shots}/units{units}.png')
+    for k in range(len(rack(A)['fx']) - 1, 1, -1): call('/fx', {'app': A, 'index': k, 'do': 'remove'}); time.sleep(0.3)
+    call('/fx', {'app': A, 'index': 0, 'do': 'remove'}); time.sleep(0.3); call('/fx', {'app': A, 'index': 0, 'do': 'remove'}); time.sleep(0.3)
+    for k, u in enumerate(('AUHipass', 'AULowpass')): call('/fx', {'app': A, 'add': u}); until(lambda: len(own(A)) == k + 1)
+    call('/fx', {'app': A, 'index': 1, 'do': 'bypass'}); time.sleep(1)
+    check(level(A) == wet or abs(level(A) - wet) < 0.005, 'the rack of the sound test is as before', (wet, level(A)))
 
     # three ways, one state
     ways = {'a click': lambda n, out: click(n), 'POST /rack': lambda n, out: call('/rack', {'app': IDS[n], 'bypass': out}), 'the menu': lambda n, out: menu(n, pick=ON if not out else OFF)}

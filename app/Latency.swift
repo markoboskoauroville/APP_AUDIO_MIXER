@@ -106,7 +106,7 @@ extension RateBridge {
     }
 }
 
-/// next to the version: the look of In and PRE/POST (RackFoot), the one in force is green, the others white
+/// next to the version: the one in force is green, the others white (the look In and PRE/POST had until v71)
 struct LatencySwitch: View {
     @ObservedObject var l = Latency.shared
     static func lamp(_ on: Bool) -> [Double] { on ? [0x33 / 255.0, 0xD1 / 255.0, 0x7A / 255.0] : [1, 1, 1] }
