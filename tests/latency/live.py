@@ -23,10 +23,10 @@ def prepare(src, d):
     subprocess.run(['codesign', '--force', '-s', os.environ.get('SIGN', 'Mantra Apps'), a], check=True, capture_output=True)
     subprocess.run(['defaults', 'write', bench.ID, 'benchStrips', '-int', '0'], check=True)
 class Live:
-    def __init__(s, src, d):
+    def __init__(s, src, d, ear=HERE + '/ToneEar.swift'):
         s.d = d; s.ear = None; s.pid = 0; s.his = prefs(); prepare(src, d)
         c = d + '/AAM Ear.app/Contents'; os.makedirs(c + '/MacOS')
-        subprocess.run(['swiftc', '-O', '-o', c + '/MacOS/arkaudiod', HERE + '/ToneEar.swift'], check=True, capture_output=True)
+        subprocess.run(['swiftc', '-O', '-o', c + '/MacOS/arkaudiod', ear], check=True, capture_output=True)
         plistlib.dump({'CFBundleIdentifier': 'community.auroville.aamear', 'CFBundleName': NAME, 'CFBundleExecutable': 'arkaudiod', 'CFBundlePackageType': 'APPL', 'LSUIElement': True}, open(c + '/Info.plist', 'wb'))
         subprocess.run(['codesign', '--force', '-s', '-', d + '/AAM Ear.app'], check=True, capture_output=True)
         subprocess.run(['open', '-n', '-g', d + '/AAM Bench.app', '--args', '--bench'], check=True)

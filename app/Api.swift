@@ -123,7 +123,7 @@ final class Api {
                     "view": c.guest.map { NSStringFromRect($0.frame) } ?? "", "pane_hidden": c.pane.isHidden, "side_bar": bar(c.pane, up: false)]
         }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
-        return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop)],   // v61
+        return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop), "menus": DrawnButtons.menus(Shell.shared.window)],   // v61
                 "latency": Latency.shared.drawn,                                                                   // v71
                 "front": StripMenu.drawn(), "menu": Bench.menu, "menu_more": Bench.menuMore,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
@@ -137,14 +137,14 @@ final class Api {
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared
         // v57: the bench has nothing to do with the Mac's own sound: it changes no device, no rate, and closes nobody's app
-        if Bench.on, r.method == "POST", ["/output", "/input", "/rate", "/takeover"].contains(r.path) { return fail("not on the bench", 409) }
+        if Bench.on, r.method == "POST", ["/output", "/input", "/takeover"].contains(r.path) { return fail("not on the bench", 409) }
         switch (r.method, r.path) {
         case ("GET", "/"):
             return json(["about": "Application Audio Mixer (Mantra) v\(VERSION). One fader per app that makes sound.",
                          "GET /apps": "every strip: name, db, mute, meter, ducked",
                          "GET /ws": "WebSocket (v57): the whole state at connect, then every change as it happens and the meters 25 times a second (app/Push.swift has the frames)",
-                         "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51)",
-                         "POST /rate": "{device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
+                         "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51); input = the Mac's default input the same way, inputs = every input device (v73)",
+                         "POST /rate": "{input: name, uid or \"default\" (an input device, v73) | device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
                          "GET /latency": "the latency setting (v71): mode, the block in frames, the blocks of the three modes; since the last change or reset: dropouts (blocks that never came), late (blocks that took longer than they last), busiest (the largest share of a block the work took, 1 = all of it), per strip too",
                          "POST /latency": "{mode?: low | mid | high, reset?: true}  the block changes under the running sound, racks stay; reset = the counters to 0 (v71)",
@@ -172,19 +172,25 @@ final class Api {
                          "POST /window": "{shown?: bool, top?: bool}  the mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/rates"):
-            return json(["default": m.defaultOut, "note": m.rateLine, "devices": m.outs.map { d in
-                ["name": d.name, "uid": d.uid, "rate": Int(DevRate.rate(d.id)), "offers": DevRate.supported(d.id).map { Int($0) }, "also_used_by": DevRate.users(of: d.id)] as [String: Any] }])
+            func one(_ d: OutDev) -> [String: Any] {
+                ["name": d.name, "uid": d.uid, "rate": Int(DevRate.rate(d.id)), "offers": DevRate.supported(d.id).map { Int($0) }, "also_used_by": DevRate.users(of: d.id)]
+            }
+            let i = Inputs.shared
+            return json(["default": m.defaultOut, "note": m.rateLine, "devices": m.outs.map(one), "input": i.list.first { $0.uid == i.def }.map(one) ?? [:], "inputs": i.list.map(one)])
         case ("POST", "/rate"):
             guard let want = (r.body["rate"] as? Double) ?? (r.body["rate"] as? Int).map(Double.init) else { return fail("rate: a number such as 48000") }
             if let a = r.body["app"] as? String {
                 guard let s = m.find(a) else { return fail("no such app: \(a)", 404) }
+                guard Bench.maySet(m.inDevice(s)) else { return fail("not on the bench", 409) }
                 m.setInputRate(s, want)
                 let dev = m.inDevice(s)
                 return json(["ok": abs(DevRate.rate(uid: dev) - want) < 0.5, "rate": Int(DevRate.rate(uid: dev)), "device": m.outName(dev), "note": m.rateLine])
             }
-            let q = (r.body["device"] as? String) ?? "default"
-            let uid = q == "default" ? m.defaultOut : (Outs.find(q, in: m.outs)?.uid ?? "")
+            let i = Inputs.shared, ofIn = r.body["input"] as? String                 // v73
+            let q = ofIn ?? (r.body["device"] as? String) ?? "default"
+            let uid = q == "default" ? (ofIn == nil ? m.defaultOut : i.def) : (Outs.find(q, in: ofIn == nil ? m.outs : i.list)?.uid ?? "")
             guard !uid.isEmpty else { return fail("no such device: \(q)", 404) }
+            guard Bench.maySet(uid) else { return fail("not on the bench", 409) }
             let now = m.setDeviceRate(uid: uid, want)
             return json(["ok": abs(now - want) < 0.5, "rate": Int(now), "note": m.rateLine])
         case ("GET", "/status"):

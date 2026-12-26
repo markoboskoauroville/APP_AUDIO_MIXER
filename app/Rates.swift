@@ -109,7 +109,7 @@ extension Mixer {
     @discardableResult func setDeviceRate(uid: String, _ want: Double) -> Double {
         let id = Self.device(uid: uid)
         guard id != kAudioObjectUnknown else { rateNote("That device is not connected."); return 0 }
-        let name = outName(uid)
+        let name = devName(uid)
         if abs(DevRate.rate(id) - want) >= 0.5 {
             if !DevRate.supported(id).contains(want) || !DevRate.set(id, want) { rateNote(Rates.refused(name, want: want, now: DevRate.rate(id))) }
         }
@@ -122,10 +122,18 @@ extension Mixer {
     func applyRememberedRates() {
         for d in outs where !ratesApplied.contains(d.uid) {
             ratesApplied.insert(d.uid)
-            if let r = RateStore.device(d.uid), abs(DevRate.rate(d.id) - r) >= 0.5, DevRate.supported(d.id).contains(r) { _ = DevRate.set(d.id, r) }
+            if let r = RateStore.device(d.uid), Bench.maySet(d.uid), abs(DevRate.rate(d.id) - r) >= 0.5, DevRate.supported(d.id).contains(r) { _ = DevRate.set(d.id, r) }
         }
-        ratesApplied = ratesApplied.filter { u in outs.contains { $0.uid == u } }       // unplugged: applied again when it returns
+        // v73: the inputs too, but never under a program that records from the device at this moment
+        let ins = Inputs.shared.list
+        for d in ins where !ratesApplied.contains(d.uid) {
+            ratesApplied.insert(d.uid)
+            if let r = RateStore.device(d.uid), Bench.maySet(d.uid), abs(DevRate.rate(d.id) - r) >= 0.5, DevRate.supported(d.id).contains(r), DevRate.users(of: d.id).isEmpty { _ = DevRate.set(d.id, r) }
+        }
+        ratesApplied = ratesApplied.filter { u in outs.contains { $0.uid == u } || ins.contains { $0.uid == u } }       // unplugged: applied again when it returns
     }
+    /// a device's name, also of one that only records
+    func devName(_ uid: String) -> String { outs.contains { $0.uid == uid } ? outName(uid) : Inputs.shared.name(uid) }
     /// "also used by ..." for a device, apps listed without this strip's own app
     func alsoUsed(_ uid: String, except: String = "") -> String {
         Rates.alsoUsed(DevRate.users(of: Self.device(uid: uid)).filter { $0 != except })
@@ -141,7 +149,7 @@ struct RateItems: View {
     var body: some View {
         let id = Mixer.device(uid: uid), now = DevRate.rate(id), list = DevRate.supported(id)
         let used = also ? m.alsoUsed(uid) : ""
-        Section(m.outName(uid) + (used.isEmpty ? "" : ", " + used)) {
+        Section(m.devName(uid) + (used.isEmpty ? "" : ", " + used)) {
             ForEach(list, id: \.self) { r in
                 Button { if let p = pick { p(r) } else { m.setDeviceRate(uid: uid, r) } } label: { if abs(r - now) < 0.5 { Label(Rates.label(r), systemImage: "checkmark") } else { Text(Rates.label(r)) } }
             }
@@ -159,7 +167,22 @@ struct DefaultRateMenu: View {
             Text(Rates.label(r)).font(.system(size: 11, weight: .semibold)).foregroundStyle(m.rateLine.isEmpty ? K.ink : K.hot)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityValue(Rates.label(r)).accessibilityIdentifier("output.rate")
         .help(m.rateLine.isEmpty ? "The rate the Mac's output runs at. Click to choose one of the rates this device offers." : m.rateLine)
+    }
+}
+
+/// v73 (Marko, 25.12.2026: "on the left side, put the input sample rate"): left of the input's name, the same look as the output's
+struct DefaultInRateMenu: View {
+    @ObservedObject var m = Mixer.shared
+    @ObservedObject var i = Inputs.shared
+    var body: some View {
+        Menu { RateItems(uid: i.def, also: true); if !m.rateLine.isEmpty { Text(m.rateLine) } } label: {
+            Text(Rates.label(i.rate)).font(.system(size: 11, weight: .semibold)).foregroundStyle(m.rateLine.isEmpty ? K.ink : K.hot)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityValue(Rates.label(i.rate)).accessibilityIdentifier("input.rate")
+        .help(m.rateLine.isEmpty ? "The rate the Mac's input runs at. Click to choose one of the rates this device offers." : m.rateLine)
     }
 }
 

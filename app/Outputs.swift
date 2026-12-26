@@ -80,6 +80,7 @@ struct DefaultOutMenu: View {
             Label(m.outName(m.defaultOut), systemImage: "speaker.wave.2.fill").font(.system(size: 11, weight: .semibold))
         }
         .menuStyle(.borderlessButton).fixedSize()
+        .accessibilityIdentifier("output")
         .help("The Mac's sound output (the same as System Settings, Sound). Every channel without a device of its own plays here.")
         .overlay(alignment: .bottom) { HairlineView(meter: OutputLevel.shared.meter).offset(y: 4) }      // v46: TTT's hairline under the name
     }
@@ -151,6 +152,8 @@ final class Inputs: ObservableObject {
     static let shared = Inputs()
     @Published var list: [OutDev] = []
     @Published var def = ""
+    @Published var rate = 0.0                    // v73: the default input's nominal rate, whoever set it
+    private var heard: (AudioObjectID, AudioObjectPropertyListenerBlock)?
     private init() {
         refresh()
         let sysObj = AudioObjectID(kAudioObjectSystemObject)
@@ -161,8 +164,23 @@ final class Inputs: ObservableObject {
     }
     func refresh() {
         let l = Ins.all(); if l != list { list = l }
-        let d = Ins.defaultUID(); if d != def { def = d }
+        let d = Bench.input ?? Ins.defaultUID(); if d != def { def = d }
+        follow()
     }
+    /// v73: a rate changed anywhere (here, Audio MIDI Setup, a recorder) is told by the device itself
+    private func follow() {
+        let id = Mixer.device(uid: def)
+        if heard?.0 != id {
+            var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            if let (old, b) = heard { AudioObjectRemovePropertyListenerBlock(old, &a, DispatchQueue.main, b); heard = nil }
+            if id != kAudioObjectUnknown {
+                let b: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.look() }
+                AudioObjectAddPropertyListenerBlock(id, &a, DispatchQueue.main, b); heard = (id, b)
+            }
+        }
+        look()
+    }
+    private func look() { let r = DevRate.rate(uid: def); if r != rate { rate = r } }
     func name(_ uid: String) -> String { list.first { $0.uid == uid }?.name ?? (uid.isEmpty ? "none" : "not connected") }
     @discardableResult func setDefault(_ d: OutDev) -> Bool { let ok = Ins.setDefault(d); DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.refresh() }; return ok }
 }
@@ -180,6 +198,7 @@ struct DefaultInMenu: View {
             Label(i.name(i.def), systemImage: "mic.fill").font(.system(size: 11, weight: .semibold))
         }
         .menuStyle(.borderlessButton).fixedSize()
+        .accessibilityIdentifier("input")
         .help("The Mac's sound input (the same as System Settings, Sound, Input): what apps record from.")
         .overlay(alignment: .bottom) { HairlineView(meter: InputLevel.shared.meter).offset(y: 4) }       // v46: TTT's hairline under the name
     }

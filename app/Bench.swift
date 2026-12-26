@@ -21,6 +21,10 @@ enum Bench {
         let give: @convention(block) (AnyObject) -> UserDefaults = { _ in own }
         method_setImplementation(m, imp_implementationWithBlock(give))
     }
+    /// v73: POST /bench/input {uid}: the device that stands in for the Mac's default input, which the bench never changes
+    static var input: String?
+    /// the bench sets the rate of a BlackHole and of nothing else
+    static func maySet(_ uid: String) -> Bool { !on || uid.hasPrefix("BlackHole") }
     static func launch() {
         NSApp.setActivationPolicy(.accessory)
         Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
@@ -154,6 +158,9 @@ enum Bench {
             if let on = b["settable"] as? Bool { ms.settable = on }
             if let on = b["can_mute"] as? Bool { ms.canMute = on }
             return ["ok": true, "asked_output": askedOut]
+        case "/bench/input":
+            let u = b["uid"] as? String ?? ""; input = u.isEmpty ? nil : u; Inputs.shared.refresh(); Mixer.shared.applyRememberedRates()
+            return ["ok": true, "input": Inputs.shared.def]
         case "/bench/look":
             look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); Mixer.shared.scan()
             return ["ok": true]

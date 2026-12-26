@@ -29,4 +29,21 @@ enum DrawnButtons {
         walk(cv, 0)
         return out
     }
+    /// v73: the four choosers of the header (id, value, middle point): a menu is no button in the tree
+    static func menus(_ w: NSWindow?) -> [[String: Any]] {
+        guard let w, let cv = w.contentView else { return [] }
+        let area = w.convertToScreen(cv.convert(cv.bounds, to: nil)), ids = ["input.rate", "input", "output", "output.rate"]
+        var out: [String: [String: Any]] = [:]
+        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        func walk(_ e: Any, _ depth: Int) {
+            guard depth < 40, let o = e as? NSObject else { return }
+            func value(_ name: String) -> Any? { o.responds(to: NSSelectorFromString(name)) ? o.value(forKey: name) : nil }
+            if let id = value("accessibilityIdentifier") as? String, ids.contains(id), out[id] == nil, let f = (value("accessibilityFrame") as? NSValue)?.rectValue {
+                out[id] = ["id": id, "value": value("accessibilityValue") as? String ?? "", "x": Double(f.midX - area.minX), "y": Double(area.maxY - f.midY)]
+            }
+            for c in value("accessibilityChildren") as? [Any] ?? [] { walk(c, depth + 1) }
+        }
+        walk(cv, 0)
+        return ids.compactMap { out[$0] }
+    }
 }
