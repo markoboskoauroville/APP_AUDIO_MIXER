@@ -277,8 +277,7 @@ struct RackFoot: View {
         return Look(lamp: on ? amber : white, works: works, solid: on, ground: on ? amber : dark, ink: on ? cream : white)
     }
     static func placeLook(_ s: Strip) -> Look {
-        let works = s.rackPost || !s.fx.isEmpty
-        return orangeLook(solid: works, works: works)
+        return orangeLook(solid: false)          // v80 (AAM-P2): always an outline, always takes a click; only the word changes
     }
     /// v79 (AAM-L2), Marko 26.12.2026: "when the things are not selected, they are empty. When they are selected ... they get filled."
     /// PRE and Low / Mid / High take this one look and the one face below
@@ -301,7 +300,7 @@ struct RackFoot: View {
                 .help("The signal runs from the bottom up").accessibilityLabel("The signal runs from the bottom up")
                 .frame(maxWidth: .infinity, alignment: .leading)
             button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
-            button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { if p.works { Mixer.shared.setRackPost(s, !s.rackPost) } }
+            button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { Mixer.shared.setRackPost(s, !s.rackPost) }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: Split.slot).padding(.horizontal, 6)
     }

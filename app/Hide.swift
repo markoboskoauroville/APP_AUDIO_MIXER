@@ -123,7 +123,6 @@ enum StripMenu {
     /// v68: the button PRE/POST; the entry names what it does
     private static func place(_ s: Strip) -> NSMenuItem {
         let i = KeyMenuItem(s.rackPost ? "Rack before the fader (PRE)" : "Rack after the fader (POST)", on: false) { Mixer.shared.setRackPost(s, !s.rackPost) }
-        i.isEnabled = s.rackPost || !s.fx.isEmpty
         return i
     }
     private static func sub(_ l: [NSMenuItem]) -> NSMenuItem {

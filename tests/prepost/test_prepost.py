@@ -47,11 +47,17 @@ def main(d, shots):
         r = drawn(n); i, p, a = r.get('in') or {}, r.get('place') or {}, r.get('arrow') or {}
         check(button(n) is not None and button(n)['title'] == 'PRE' and fader(n) == 'pre', f'{n}: a button PRE is drawn, the chain is before the fader', button(n))
         check(bool(p) and a['x'] + a['w'] <= i['x'] and i['x'] + i['w'] <= p['x'] and p['y'] == i['y'] and p['x'] + p['w'] - a['x'] <= r['slots'][0]['w'], f'{n}: the arrow, In, PRE: one row, inside the strip', (i, p, a, r['slots'][0]))
-        for k, b, solid in (('In', i, True), ('PRE', p, False)):          # v72: In looks as his picture also on an empty rack
-            check(b.get('works') is False and b.get('solid') is solid and ratio(b['ink'], b['ground']) >= (2.9 if k == 'In' else 4.5), f'{n}: empty rack: {k} is {"filled" if solid else "an outline"} and plainly readable', b)
+        for k, b, solid, works in (('In', i, True, False), ('PRE', p, False, True)):          # v72: In looks as his picture also on an empty rack; v80: PRE takes a click on an empty rack
+            check(b.get('works') is works and b.get('solid') is solid and ratio(b['ink'], b['ground']) >= (2.9 if k == 'In' else 4.5), f'{n}: empty rack: {k} is {"filled" if solid else "an outline"} and plainly readable', b)
         check([round(255 * v) for v in p.get('fill', [])] == ORANGE, f'{n}: PRE is dark orange', p.get('fill'))
-    click(B); check(fader(B) == 'pre' and POST in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (fader(B), menu(B)))
-    if shots: bench.shot(shots + '/empty.png')
+    # v80 (AAM-P2): the button switches with an empty rack too, stays an outline, and its menu entry is live
+    for n in (B, 'MASTER'):
+        check(POST not in menu(n)[1], f'{n}: empty rack: the menu entry is not grey', menu(n))
+        if shots and n == B: bench.shot(shots + '/empty_pre.png')
+        for w in ('post', 'pre'):
+            click(n); p = drawn(n)['place']
+            check(fader(n) == w and button(n)['title'] == w.upper() and p['solid'] is False and p['works'] is True, f'{n}: empty rack: a click gives {w.upper()}, outline', (fader(n), button(n), p))
+            if shots and n == B and w == 'post': bench.shot(shots + '/empty_post.png')
 
     # the unit's own answer at the two levels: fader at 0 dB, the sine at -20 and at -32 dB
     call('/fx', {'app': A, 'add': 'AUDynamicsProcessor'}); check(until(lambda: len(rack(A)['fx']) == 1), 'AUDynamicsProcessor is in the rack')
@@ -85,12 +91,16 @@ def main(d, shots):
         for how, do in ways.items():
             for w in ('post', 'pre'):
                 do(n, w); time.sleep(0.3); p = drawn(n)['place']; m = menu(n)[0]
-                check([round(255 * v) for v in p['fill']] == ORANGE and fader(n) == w and button(n)['title'] == w.upper() and p['solid'] is True and p['works'] is True and (PRE if w == 'post' else POST) in m and (POST if w == 'post' else PRE) not in m, f'{n}, {how}: {w.upper()} in the state, on the button and in the menu', (fader(n), button(n), p, m))
+                check([round(255 * v) for v in p['fill']] == ORANGE and fader(n) == w and button(n)['title'] == w.upper() and p['solid'] is False and p['works'] is True and (PRE if w == 'post' else POST) in m and (POST if w == 'post' else PRE) not in m, f'{n}, {how}: {w.upper()} in the state, on the button and in the menu', (fader(n), button(n), p, m))
                 check(fader(other) == 'pre' and fader(B) == 'pre', f'{n}, {how}: no other rack moves')
                 if shots and how == 'a click' and w == 'post' and n == 'MASTER': click(A); bench.shot(shots + '/post.png'); click(A)
     if shots: bench.shot(shots + '/pre.png')
     r = call('/rack', {'app': IDS[A], 'fader': 'post', 'bypass': True}); check(r.get('rack_fader') == 'post' and r.get('rack_bypass') is True, 'one call sets In and PRE/POST', r); call('/rack', {'app': IDS[A], 'bypass': False})
     check(fader(A) == 'post', 'a call without fader leaves it'); check('error' in call('/rack', {'app': A, 'fader': 'side'}) and 'error' in call('/rack', {'app': A}), 'a wrong call is refused')
+    click(B); check(fader(B) == 'post' and not rack(B)['fx'], 'POST set on an empty rack', fader(B))
+    call('/set', {'app': B, 'db': -12}); feed(B, X); call('/fx', {'app': B, 'add': 'AULowpass'}); until(lambda: len(rack(B)['fx']) == 1); call('/fx', {'app': B, 'index': 0, 'do': 'close'})
+    s, o = heard(B); check(near(s, X * G) and drawn(B)['place']['solid'] is False, f'a plug-in added later stands after the fader: it sees {db(s):.2f} dB', (s, o))
+    call('/fx', {'app': B, 'index': 0, 'do': 'remove'}); call('/set', {'app': B, 'db': 0}); click(B); check(fader(B) == 'pre', 'and back to PRE')
     put('MASTER', 'post'); bench.stop(clean=False); bench.start(d); until(lambda: len(rack(A)['fx']) == 1 and len(rack('MASTER')['fx']) == 1)
     check((fader(A), fader(B), fader('MASTER')) == ('post', 'pre', 'post'), 'kept over a restart, each strip its own', (fader(A), fader(B), fader('MASTER')))
     call('/set', {'app': A, 'db': -12}); s, o = heard(A); check(near(s, X * G), 'and the sound is POST after the restart', (s, o))

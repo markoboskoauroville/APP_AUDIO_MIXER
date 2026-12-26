@@ -80,7 +80,7 @@ Processing.swift	proc-window-close	let w = NSWindow(contentRect: NSRect(x: 0, y:
 Rack.swift	fx-undo	Button { Mixer.shared.undoRemove(s) } label: {
 Rack.swift	rack-in rack-place	Button(action: act) {
 Rack.swift	rack-in	button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
-Rack.swift	rack-place	button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { if p.works { Mixer.shared.setRackPost(s, !s.rackPost) } }
+Rack.swift	rack-place	button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { Mixer.shared.setRackPost(s, !s.rackPost) }
 Rack.swift	fx-add	Button { choosing = true } label: {
 Rack.swift	fx-window fx-window-close	end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
 Rack.swift	fx-remove	end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
