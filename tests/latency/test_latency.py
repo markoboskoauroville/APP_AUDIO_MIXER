@@ -9,6 +9,7 @@ def check(ok, what, seen=''):
     print(('ok    ' if ok else 'FAIL  ') + what + ('' if ok else f'  {seen}'), flush=True)
     if not ok: fails.append(what)
 MODES = ('low', 'mid', 'high')
+ORANGE, DARK = [0xD2, 0x69, 0x1E], [26, 26, 26]                  # PRE's colour; the ground of an empty button
 def button(k): return next((b for b in call('/ui')['buttons']['front'] if b['id'] == k), None)
 def ui(d, shots):
     r = call('/latency'); check(r.get('mode') == 'mid' and set(r.get('modes', {})) == set(MODES), 'GET /latency: Mid until he chooses', r)
@@ -25,7 +26,9 @@ def ui(d, shots):
         b = button('latency.' + m); call('/bench/click', {'x': b['x'], 'y': b['y']}); time.sleep(0.4)
         r, u = call('/latency'), call('/ui')['latency']
         check(r['mode'] == m and [k for k in MODES if u[k]['on']] == [m], f'a click on {m}: in the state and alone lit', (r['mode'], u))
-        check(all(u[k]['fill'] == ([0x33 / 255, 0xD1 / 255, 0x7A / 255] if k == m else [1, 1, 1]) for k in MODES), f'{m} is green, the others white', u)
+        # v79 (AAM-L2), his word: like PRE: the chosen one filled orange, the others an outline only, never green
+        rgb = lambda c: [round(255 * v) for v in c]
+        check(all(u[k].get('solid') is (k == m) and rgb(u[k].get('lamp', [])) == ORANGE and rgb(u[k].get('ground', [])) == (ORANGE if k == m else DARK) for k in MODES), f'{m} is filled orange like PRE, the others are an outline only', u)
     check(call('/status')['latency']['mode'] == 'low', 'it is in GET /status')
     for bad in ({'mode': 'lower'}, {}, {'mode': 3}): check('error' in call('/latency', bad), f'a wrong call is refused: {bad}')
     bench.stop(clean=False); bench.start(d); check(call('/latency')['mode'] == 'low', 'kept over a restart')

@@ -278,13 +278,16 @@ struct RackFoot: View {
     }
     static func placeLook(_ s: Strip) -> Look {
         let works = s.rackPost || !s.fx.isEmpty
-        return Look(lamp: orange, works: works, solid: works, ground: works ? orange : dark, ink: works ? SlotInk.on(orange) : orange)
+        return orangeLook(solid: works, works: works)
+    }
+    /// v79 (AAM-L2), Marko 26.12.2026: "when the things are not selected, they are empty. When they are selected ... they get filled."
+    /// PRE and Low / Mid / High take this one look and the one face below
+    static func orangeLook(solid: Bool, works: Bool = true) -> Look {
+        Look(lamp: orange, works: works, solid: solid, ground: solid ? orange : dark, ink: solid ? SlotInk.on(orange) : orange)
     }
     private func button(_ t: String, _ l: Look, _ w: CGFloat, _ part: String, _ id: String, _ help: String, _ value: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(t).font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(l.ink)).frame(width: w, height: Split.slot)
-                .background(FXSlot.colour(l.ground), in: RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(FXSlot.colour(l.lamp), lineWidth: 1)).contentShape(Rectangle())
+            Text(t).footFace(l, w)
         }.buttonStyle(FootPress()).pressHover().allowsHitTesting(l.works).noted(s.id, part)
             .help(l.works ? help : "No plug-in in this rack").accessibilityLabel(t).accessibilityValue(value).accessibilityIdentifier(id + s.id)
     }
@@ -301,6 +304,14 @@ struct RackFoot: View {
             button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { if p.works { Mixer.shared.setRackPost(s, !s.rackPost) } }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: Split.slot).padding(.horizontal, 6)
+    }
+}
+extension View {
+    /// the face of a small word button (In, PRE, Low / Mid / High): ground, outline, corner and writing
+    func footFace(_ l: RackFoot.Look, _ w: CGFloat) -> some View {
+        font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(l.ink)).frame(width: w, height: Split.slot)
+            .background(FXSlot.colour(l.ground), in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(FXSlot.colour(l.lamp), lineWidth: 1)).contentShape(Rectangle())
     }
 }
 /// v60: the free place at the end of the chain: a slot like the others with a plus in its middle; a click opens the chooser

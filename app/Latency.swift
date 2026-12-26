@@ -96,7 +96,7 @@ final class Latency: ObservableObject {
                 "since_s": Date().timeIntervalSince(since).rounded(toPlaces: 1), "strips": rows]
     }
     /// how the three buttons are drawn, for GET /ui
-    var drawn: [String: Any] { Dictionary(uniqueKeysWithValues: LatencyMode.allCases.map { m in (m.rawValue, ["on": m == mode, "fill": LatencySwitch.lamp(m == mode)] as [String: Any]) }) }
+    var drawn: [String: Any] { Dictionary(uniqueKeysWithValues: LatencyMode.allCases.map { m in (m.rawValue, LatencySwitch.drawn(m == mode)) }) }
 }
 
 extension RateBridge {
@@ -106,18 +106,19 @@ extension RateBridge {
     }
 }
 
-/// next to the version: the one in force is green, the others white (the look In and PRE/POST had until v71)
+/// next to the version: the one in force is filled like PRE, the others are an outline only (v79)
 struct LatencySwitch: View {
     @ObservedObject var l = Latency.shared
-    static func lamp(_ on: Bool) -> [Double] { on ? [0x33 / 255.0, 0xD1 / 255.0, 0x7A / 255.0] : [1, 1, 1] }
+    static func drawn(_ on: Bool) -> [String: Any] {
+        let l = RackFoot.orangeLook(solid: on)
+        return ["on": on, "solid": l.solid, "lamp": l.lamp, "ground": l.ground, "ink": l.ink]
+    }
     private static let help: [LatencyMode: String] = [.low: "Low latency: the sound comes sooner. Not for heavy plug-ins such as Clarity Vx Pro: they need High", .mid: "Middle latency", .high: "High latency: the sound comes later, heavy plug-ins run without dropouts, the Mac works less"]
     var body: some View {
         HStack(spacing: 3) {
             ForEach(LatencyMode.allCases, id: \.self) { m in
-                let fill = Self.lamp(m == l.mode)
                 Button { l.choose(m) } label: {
-                    Text(m.rawValue.capitalized).font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(SlotInk.on(fill))).frame(width: 30, height: Split.slot)
-                        .background(FXSlot.colour(fill), in: RoundedRectangle(cornerRadius: 3)).contentShape(Rectangle())
+                    Text(m.rawValue.capitalized).footFace(RackFoot.orangeLook(solid: m == l.mode), 30)
                 }.buttonStyle(.plain).focusEffectDisabled().pressHover().help(Self.help[m] ?? "")
                     .accessibilityLabel("Latency " + m.rawValue).accessibilityValue(m == l.mode ? "on" : "off").accessibilityIdentifier("latency." + m.rawValue)
             }
