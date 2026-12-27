@@ -468,6 +468,22 @@ eq(found("gull pro"), [], "search: every word must fit")
 eq(found("xyz"), [], "search: no match = empty")
 eq(PluginSearch.nothing, "nothing matches", "search: the line for an empty answer")
 
+// ---- v81: folders per maker while nothing is typed, the flat list only for typed characters
+let mixed: [PluginSearch.Item] = [("Pro-Q 3", "FabFilter"), ("AULowpass", "Apple"), ("Gullfoss", "Soundtheory"), ("Pro-C 2", "FabFilter"), ("bx_console", "brainworx"), ("AUHipass", "Apple")].map { PluginSearch.Item(name: $0.0, maker: $0.1) }
+func lines(_ t: String, _ open: String? = nil, first: Bool = false) -> [PluginFolders.Line] { PluginFolders.lines(mixed, typed: t, open: open, first: first) }
+let closed: [PluginFolders.Line] = [.folder("Apple"), .folder("brainworx"), .folder("FabFilter"), .folder("Soundtheory")]
+eq(PluginFolders.makers(mixed), ["Apple", "brainworx", "FabFilter", "Soundtheory"], "folders: each maker once, alphabetical, any case")
+eq(PluginFolders.makers([]), [], "folders: no plug-in, no folder")
+eq(PluginFolders.plugins(of: "FabFilter", in: mixed), [0, 3], "folders: a maker holds exactly its plug-ins, in the list's order")
+eq(lines(""), closed, "folders: nothing typed = the closed folders and no plug-in")
+eq(lines("  "), closed, "folders: only spaces = nothing typed")
+eq(lines("", first: true), [.first] + closed, "folders: PatchWork keeps the first place")
+eq(lines("", "FabFilter"), [.folder("Apple"), .folder("brainworx"), .folder("FabFilter"), .plugin(0), .plugin(3), .folder("Soundtheory")], "folders: the open one shows its plug-ins under it")
+eq(lines("", "Nobody"), closed, "folders: an unknown maker opens nothing")
+eq(lines("pro"), [.plugin(0), .plugin(3)], "folders: typed = the flat matches, no folder")
+eq(lines("pro", "Apple", first: true), [.plugin(0), .plugin(3)], "folders: typed = no folder, also with one open")
+eq(lines("xyz"), [], "folders: typed without a match = empty")
+
 sidechainTests()          // v56: tests/logic/Sidechain.swift
 placeTests()              // v68: tests/logic/PlaceTests.swift
 print(bad == 0 ? "all passed" : "\(bad) FAILED"); exit(bad == 0 ? 0 : 1)

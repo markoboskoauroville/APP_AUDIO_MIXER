@@ -35,6 +35,18 @@ def plus(app, x0, x1):
         print('info  no chooser after a click at', x, y + d, r, call('/bench/windows'))
     return None
 
+def folders(name, shot):
+    """the arrows go to Apple's folder, Enter opens it, Enter again closes it; the box stays empty"""
+    own = [e['name'] for e in call('/effects')['effects'] if e['maker'] == 'Apple']
+    for _ in range(200):
+        key(DOWN)
+        if box()['marked'] == 'Apple': break
+    key(ENTER); o = [f for f in box()['folders'] if f['open']]
+    check([(f['maker'], f['plugins'], f['count']) for f in o] == [('Apple', own, len(own))] and box()['rows'] == [], f"{name}: Enter on Apple opens it, exactly its {len(own)} plug-ins", o)
+    key(DOWN); check(box()['marked'] == own[0], f'{name}: arrow down goes into the folder', box()['marked'])
+    if shot: time.sleep(0.5); shot('folders')
+    key(UP); key(ENTER); check(not any(f['open'] for f in box()['folders']) and box()['marked'] == 'Apple', f'{name}: Enter again closes it', box())
+
 def strips(shot):
     call('/ui', {'drawer': False}); call('/bench/size', {'w': 520, 'h': 690}); time.sleep(1)
     for name, app, x0, x1 in (('strip', APP, 140, 262), ('MASTER', 'master', 8, 124)):
@@ -42,15 +54,17 @@ def strips(shot):
         at = plus(app, x0, x1)
         check(at is not None, f'{name}: a click on the empty slot opens the chooser', box())
         if not at: continue
-        time.sleep(0.6); whole = box()['rows']; n = len(call('/effects')['effects'])
-        check(len(whole) in (n, n + 1) and box()['marked'] == '', f'{name}: an empty box shows every plug-in, none marked', (len(whole), n))
+        time.sleep(0.6); whole = box()['folders']; every = call('/effects')['effects']
+        check([f['maker'] for f in whole] == sorted({e['maker'] for e in every}, key=str.lower) and not any(f['open'] or f['plugins'] for f in whole) and box()['rows'] == [] and box()['marked'] == '',
+              f'{name}: an empty box shows one closed folder per maker, no plug-in, none marked', box())
         key(ENTER); check(len(rack(app)) == 1 and box(), f'{name}: Enter in an empty box adds nothing', rack(app))
         for k in range(1, len(TYPED) + 1):
             write(TYPED[k - 1]); b = box()
-            check(b.get('typed') == TYPED[:k] and b['rows'] == want(TYPED[:k]), f'{name}: "{TYPED[:k]}" typed without a click in the box, the list is the {len(want(TYPED[:k]))} that hold it', b)
+            check(b.get('typed') == TYPED[:k] and b['rows'] == want(TYPED[:k]) and b['folders'] == [], f'{name}: "{TYPED[:k]}" typed without a click in the box, the list is the {len(want(TYPED[:k]))} that hold it', b)
         check(b['marked'] == b['rows'][0] if b.get('rows') else False, f'{name}: the first one is marked', b)
-        if shot and app == APP: shot()
-        key(ESC); check(box().get('typed') == '' and box()['rows'] == whole, f'{name}: Esc clears the box, the list is whole again', box().get('typed'))
+        if shot and app == APP: shot('matches')
+        key(ESC); check(box().get('typed') == '' and box()['folders'] == whole and box()['rows'] == [], f'{name}: Esc clears the box, the folders are back', box())
+        folders(name, shot if app == APP else None)
         write('PASS au'); check(box()['rows'] == want('pass au') and len(box()['rows']) > 1, f'{name}: two words in the other order, capitals', box())
         r = box()['rows']; key(DOWN); check(box()['marked'] == r[1], f'{name}: arrow down marks the second', box()['marked'])
         key(UP); key(UP); check(box()['marked'] == r[0], f'{name}: arrow up goes back and stops at the first', box()['marked'])

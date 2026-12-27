@@ -326,6 +326,7 @@ struct EmptySlot: View {
         .popover(isPresented: $choosing, arrowEdge: .trailing) {
             PluginChooser(strip: s, add: { Mixer.shared.addEffect(s, $0, window: true) }, close: { choosing = false })
         }
+        .onReceive(ChooserModel.asked) { if $0 === s { choosing = true } }       // v81: POST /chooser
         .slotFrame(FXSlot.colour(fill))
     }
 }

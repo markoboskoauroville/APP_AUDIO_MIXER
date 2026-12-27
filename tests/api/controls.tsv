@@ -12,9 +12,10 @@ App.swift	update	Button { Updater.checkAtStart(delay: 0, manual: true) } label: 
 App.swift	win-show	.commands { CommandGroup(replacing: .appSettings) { Button("Settings…") { Shell.shared.showWindow() }.keyboardShortcut(",") } }
 App.swift	m-mute	Button { ms.set(mute: !ms.mute) } label: {
 Chooser.swift	fx-add	Button(action: action) {
+Chooser.swift	fx-folder	Button(action: toggle) {
 Chooser.swift	fx-find	case #selector(NSResponder.moveUp(_:)): m.move(-1)
 Chooser.swift	fx-find	case #selector(NSResponder.moveDown(_:)): m.move(1)
-Chooser.swift	fx-add	case #selector(NSResponder.insertNewline(_:)): m.enter()
+Chooser.swift	fx-add fx-folder	case #selector(NSResponder.insertNewline(_:)): m.enter()
 Chooser.swift	fx-find	case #selector(NSResponder.cancelOperation(_:)): m.escape()
 Colours.swift	colour	Swatch(c: E16Palette.rows[r][k], on: E16Palette.rows[r][k] == now) { m.setColour(id, E16Palette.rows[r][k]) }
 Colours.swift	colour-default	Button { m.setColour(id, nil) } label: {

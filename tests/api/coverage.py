@@ -238,6 +238,20 @@ def panel():
     def one(n): return post('/ui', panel=n).get('ok') is True and until(lambda: ui()['app'] == n and ui()['drawer'], 3)
     post('/ui', drawer=False); ok = one(B) and kept('panelStrip') == app(B)['id'] and one('MASTER')
     bad = no('/ui', panel='nobody at all') and no('/ui', panel=3) and ui()['app'] == 'MASTER'; return ok and bad and one(A)
+def chooser(): return ui()['chooser']
+def opened(): return bool(chooser()) or (post('/chooser', app=A).get('ok') is True and until(lambda: chooser().get('app') == A))
+def find():                                      # v81: typed = the matches and no folder, an empty box = the folders and no row
+    ok = opened() and post('/chooser', typed='lowpass').get('ok') is True and any('AULowpass' in r for r in chooser()['rows']) and chooser()['folders'] == [] and chooser()['shows'] == 'matches'
+    bad = no('/chooser', app='nobody at all') and no('/chooser', app=3) and no('/chooser', typed=3) and no('/chooser') and no('/chooser', folder='Apple') and chooser()['typed'] == 'lowpass'
+    post('/chooser', typed=''); back = chooser()['rows'] == [] and len(chooser()['folders']) > 0
+    return ok and bad and back and post('/chooser', shown=False).get('ok') is True and until(lambda: not chooser()) and no('/chooser', typed='x')
+def folder():
+    own = [e['name'] for e in get('/effects')['effects'] if e['maker'] == 'Apple']
+    def is_open(): return [(f['maker'], f['plugins']) for f in chooser()['folders'] if f['open']]
+    ok = opened() and is_open() == [] and post('/chooser', folder='Apple').get('ok') is True and is_open() == [('Apple', own)] and len(own) > 1
+    bad = no('/chooser', folder='nobody at all') and is_open() == [('Apple', own)]
+    post('/chooser', folder=''); shut = is_open() == []; post('/chooser', shown=False)
+    return ok and bad and shut and until(lambda: not chooser())
 def scroll(key, word):
     if not until(lambda: ui()[word].get('bar') and ui()[word]['content'] > ui()[word]['view'] + 20, 5): print('      no bar:', ui()[word]); return False
     b = ui()[word]; end = b['content'] - b['view']
@@ -299,7 +313,7 @@ CHECKS = {
     'mute': yes(lambda v: {'app': A, 'mute': v}, '/set', lambda: app()['mute']), 'strip-out': out, 'colour': colour, 'colour-default': plain,
     'hide': yes(lambda v: {'app': ID, 'hide': v}, '/hidden', lambda: ID in get('/hidden')['hidden']), 'show-hidden': yes(lambda v: {'show': v}, '/hidden', lambda: get('/hidden')['shown']),
     'm-fader': lambda: both(lambda v: post('/master', db=v), lambda: round(st()['master']['db'], 1), (-12, 0)), 'm-mute': yes(lambda v: {'mute': v}, '/master', lambda: st()['master']['mute']),
-    'fx-find': lambda: any('AULowpass' in e['name'] for e in get('/effects')['effects']), 'fx-add': add, 'refusals': refusals, 'wrong-values': wrong_values,
+    'fx-find': find, 'fx-folder': folder, 'fx-add': add, 'refusals': refusals, 'wrong-values': wrong_values,
     'fx-window': lambda: (do('window'), windows(1))[1], 'fx-window-close': lambda: (do('close'), windows(0))[1], 'fx-window-place': place,
     'fx-bypass': lambda: both(lambda v: do('bypass'), lambda: fx()[0]['bypass'], (True, False)),
     'rack-in': yes(lambda v: {'app': ID, 'bypass': v}, '/rack', lambda: app()['rack_bypass']), 'rack-place': lambda: both(lambda v: post('/rack', app=ID, fader=v), lambda: app()['rack_fader'], ('post', 'pre')),

@@ -49,6 +49,18 @@ enum PluginSearch {
     private static func bare(_ t: String) -> String { String(t.filter { $0.isLetter || $0.isNumber }) }
 }
 
+/// v81: what the chooser shows. Nothing typed = one folder per maker, as the menu before v58 had (its own grouping), the open one with its
+/// plug-ins under it; a typed character = the flat list of matches and no folder. A plug-in is its place in the list.
+enum PluginFolders {
+    enum Line: Hashable { case first, folder(String), plugin(Int) }          // first = Blue Cat PatchWork, above the folders
+    static func makers(_ list: [PluginSearch.Item]) -> [String] { Array(Set(list.map(\.maker))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending } }
+    static func plugins(of maker: String, in list: [PluginSearch.Item]) -> [Int] { list.indices.filter { list[$0].maker == maker } }
+    static func lines(_ list: [PluginSearch.Item], typed: String, open: String?, first: Bool) -> [Line] {
+        if !PluginSearch.words(typed).isEmpty { return PluginSearch.match(list, typed).map(Line.plugin) }
+        return (first ? [.first] : []) + makers(list).flatMap { mk in [.folder(mk)] + (mk == open ? plugins(of: mk, in: list).map(Line.plugin) : []) }
+    }
+}
+
 enum Order {
     /// one step up or down the chain; nil when there is nowhere to go
     static func moved<T>(_ a: [T], from i: Int, by d: Int) -> [T]? {

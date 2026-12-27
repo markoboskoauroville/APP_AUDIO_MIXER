@@ -69,6 +69,35 @@ extension Api {
         return json(["ok": true, "selected": sel.id ?? ""])
     }
 
+    /// POST /chooser {app} | {typed, folder} | {shown: false}: the plug-in chooser of a strip's empty slot (v81)
+    func chooserRoute(_ b: [String: Any]) -> Answer {
+        if Api.wrongBool(b, "shown") != nil || b["shown"] as? Bool == true { return fail("shown: false closes it; app opens it") }
+        if let a = b["app"] {
+            guard b.count == 1 else { return fail("app: alone in its call; typed and folder go to the open chooser") }
+            guard let q = a as? String, !q.isEmpty else { return fail("app: name, id or master") }
+            let master = q.lowercased() == Master.id
+            guard let s = master ? Mixer.shared.masterRack : Mixer.shared.find(q) else { return fail("no such app; GET /apps lists them", 404) }
+            guard master || Mixer.shared.front.contains(where: { $0 === s }) else { return fail("\(s.name) is hidden", 409) }
+            guard let w = Shell.shared.window, w.isVisible, !w.isMiniaturized else { return fail("the window is not on the screen: POST /window first", 409) }
+            if let l = ChooserModel.live { if l.strip === s { return json(["ok": true, "chooser": l.json]) }; l.close() }
+            DispatchQueue.main.async { ChooserModel.asked.send(s) }
+            return json(["ok": true, "app": s.name])
+        }
+        guard let l = ChooserModel.live else { return fail("no chooser is open: {app} first", 409) }
+        if b["shown"] != nil { l.close(); return json(["ok": true]) }
+        guard b["typed"] != nil || b["folder"] != nil else { return fail("app, typed, folder or shown") }
+        if b["typed"] != nil, !(b["typed"] is String) { return fail("typed: a text") }
+        let typed = b["typed"] as? String ?? l.typed
+        if let f = b["folder"] {
+            guard let mk = f as? String else { return fail("folder: a maker") }
+            guard PluginSearch.words(typed).isEmpty else { return fail("folder: only while nothing is typed", 409) }
+            guard mk.isEmpty || PluginFolders.makers(Mixer.fxItems).contains(mk) else { return fail("no such maker: \(mk)", 404) }
+            if b["typed"] != nil { l.put(typed) }
+            if mk.isEmpty { if let o = l.open { l.toggle(o) } } else if l.open != mk { l.toggle(mk) }
+        } else { l.put(typed) }
+        return json(["ok": true, "chooser": l.json])
+    }
+
     /// the new parts of POST /ui: panel, strips_at, rack_at. nil = done, or none of them asked
     func uiMore(_ b: [String: Any]) -> Answer? {
         var show: Strip?, moves: [(ThickScroll, Double)] = []
