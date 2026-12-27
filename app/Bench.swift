@@ -34,6 +34,16 @@ enum Bench {
         if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
         w.orderBack(nil); Shell.shared.enforceOneTitle(); InputLevel.shared.shown(true); OutputLevel.shared.shown(true)
     }
+    /// v82 (Marko, 27.12.2026): every window of the bench stands on the MacBook's own display, never on the one he works at. Before it is
+    /// shown; a plug-in's window then opens beside the mixer's, on the same display. Without that display it stays where it is.
+    static func home(_ w: NSWindow) {
+        guard on, let s = NSScreen.screens.first(where: { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false }) else { return }
+        let v = s.visibleFrame; var f = w.frame
+        if f.minX >= v.minX - 1, f.maxX <= v.maxX + 1, f.minY >= v.minY - 1, f.maxY <= v.maxY + 1 { return }
+        f.size.width = min(f.width, v.width); f.size.height = min(f.height, v.height)
+        f.origin = NSPoint(x: max(v.minX, min(f.minX, v.maxX - f.width)), y: max(v.minY, min(f.minY, v.maxY - f.height)))
+        w.setFrame(f, display: false)
+    }
     static var rivals: [Rival] = []
     /// v75: who holds the E16 is on the bench a file of its own, and nobody is told: his real E16 and the installed mixer never hear of it
     private static func ownE16() {
@@ -134,11 +144,11 @@ enum Bench {
     private static func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ n: Int) {
         if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: t == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
     }
-    /// x, y from the top left of the window's content; win "pop" = the popover on the screen
+    /// x, y from the top left of the window's content; win "pop" = the popover on the screen, v82: "plugin" = the plugin window that is open
     static func route(_ path: String, _ b: [String: Any]) -> [String: Any] {
         func num(_ k: String, _ d: Double = 0) -> Double { (b[k] as? NSNumber)?.doubleValue ?? d }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
-        guard let w = b["win"] as? String == "pop" ? pop : Shell.shared.window, let cv = w.contentView else { return ["ok": false, "error": "no such window"] }
+        guard let w = b["win"] as? String == "pop" ? pop : b["win"] as? String == "plugin" ? PluginWindows.shared.units.first.flatMap(PluginWindows.shared.window) : Shell.shared.window, let cv = w.contentView else { return ["ok": false, "error": "no such window"] }
         func at(_ x: Double, _ y: Double) -> NSPoint { cv.convert(NSPoint(x: x, y: cv.isFlipped ? y : Double(cv.bounds.height) - y), to: nil) }
         let p = at(num("x"), num("y"))
         switch path {
@@ -202,7 +212,10 @@ enum Bench {
         case "/bench/key":
             let c = b["chars"] as? String ?? ""
             for t in [NSEvent.EventType.keyDown, .keyUp] {
-                if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: b["cmd"] as? Bool == true ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: UInt16(num("code"))) { NSApp.postEvent(e, atStart: false) }
+                if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: b["cmd"] as? Bool == true ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: UInt16(num("code"))) {
+                    // v82: the bench is never active, so its queue gives every key to the mixer's window; a list hanging from a plugin window gets them itself
+                    if w === pop, !PluginWindows.shared.units.isEmpty { w.sendEvent(e) } else { NSApp.postEvent(e, atStart: false) }
+                }
             }
             return ["ok": true]
         case "/bench/wheel":

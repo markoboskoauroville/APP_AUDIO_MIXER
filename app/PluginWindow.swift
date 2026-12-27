@@ -62,6 +62,20 @@ final class PluginGuest {
     }
 }
 
+/// v82: the snapshots under every plugin window, as wide as the plugin. Marko, 27.12.2026: "attached at the bottom, in the length of the
+/// plugin UI ... Same as in SideDrawer". The camera and the list are the drawer's own (SnapControls): one state, one list.
+struct SnapBar: View {
+    static let height: CGFloat = 36
+    @ObservedObject var u: FXUnit
+    @ObservedObject var skins = SkinStore.shared
+    var body: some View {
+        SnapControls(u: u).frame(maxWidth: 420).padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).background(K.strip)
+            .overlay(alignment: .top) { Rectangle().fill(K.line).frame(height: 1) }
+            .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).id(skins.id)
+    }
+}
+
 /// every plugin window there is, one per plugin
 final class PluginWindows: NSObject, NSWindowDelegate {
     static let shared = PluginWindows()
@@ -71,8 +85,9 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         let s: Strip, u: FXUnit, window: NSWindow
         let guest = PluginGuest(), room = FlippedView(), scroll = NSScrollView()
         let title: NSTextField
+        let bar: NSHostingView<SnapBar>                    // v82
         var step: CGFloat = 0                              // how far down and along it was put
-        init(_ s: Strip, _ u: FXUnit, _ window: NSWindow) { self.s = s; self.u = u; self.window = window; title = NSTextField(labelWithString: window.title) }
+        init(_ s: Strip, _ u: FXUnit, _ window: NSWindow) { self.s = s; self.u = u; self.window = window; title = NSTextField(labelWithString: window.title); bar = NSHostingView(rootView: SnapBar(u: u)) }
     }
     private var wins: [UUID: Win] = [:]
     func window(_ u: FXUnit) -> NSWindow? { wins[u.id]?.window }       // v75
@@ -115,7 +130,9 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         x.room.autoresizesSubviews = false
         x.scroll.drawsBackground = false; x.scroll.hasVerticalScroller = true; x.scroll.hasHorizontalScroller = true; x.scroll.autohidesScrollers = true
         x.scroll.documentView = x.room
-        w.contentView?.addSubview(x.scroll); w.contentView?.addSubview(x.title)
+        x.bar.sizingOptions = []; x.bar.safeAreaRegions = []
+        Mixer.shared.loadPresetNames(u)
+        w.contentView?.addSubview(x.scroll); w.contentView?.addSubview(x.title); w.contentView?.addSubview(x.bar)
         wins[u.id] = x
         x.guest.take(c, into: x.room) { [weak self, weak x] sz in
             guard let self, let x, sz != x.u.viewSize else { return }
@@ -134,11 +151,12 @@ final class PluginWindows: NSObject, NSWindowDelegate {
     private func fit(_ x: Win) {
         let size = x.u.viewSize, w = x.window
         let screen = (w.screen ?? Shell.shared.window?.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 1440, height: 850)
-        let width = min(max(size.width, 260), screen.width), height = min(size.height + Self.head, screen.height)
+        let width = min(max(size.width, 260), screen.width), height = min(size.height + Self.head + SnapBar.height, screen.height)
         let top = NSPoint(x: w.frame.minX, y: w.frame.maxY)
         w.setContentSize(NSSize(width: width, height: height))
         w.setFrameTopLeftPoint(top)
-        x.scroll.frame = NSRect(x: 0, y: 0, width: width, height: height - Self.head)
+        x.bar.frame = NSRect(x: 0, y: 0, width: width, height: SnapBar.height)      // outside the scroll: always seen, also under a plugin taller than the screen
+        x.scroll.frame = NSRect(x: 0, y: SnapBar.height, width: width, height: height - Self.head - SnapBar.height)
         x.title.frame = NSRect(x: 72, y: height - Self.head + 6, width: max(0, width - 144), height: 17)
         x.room.frame = NSRect(x: 0, y: 0, width: max(width, size.width), height: size.height)
         x.guest.view?.setFrameOrigin(NSPoint(x: max(0, ((width - size.width) / 2).rounded(.down)), y: 0))
@@ -194,7 +212,8 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         wins.values.map { x -> (String, Int, [String: Any]) in
             let i = x.s.fx.firstIndex { $0 === x.u } ?? -1
             return (x.s.name, i, ["title": x.window.title, "app": x.s.name, "index": i, "frame": NSStringFromRect(x.window.frame),
-                                  "view": x.guest.view.map { NSStringFromRect($0.frame) } ?? "", "loaded": x.guest.view?.window === x.window,
+                                  "view": x.guest.view.map { NSStringFromRect($0.frame) } ?? "", "view_in_window": x.guest.view.map { NSStringFromRect($0.convert($0.bounds, to: nil)) } ?? "",
+                                  "snapshot_bar": x.bar.window === x.window ? NSStringFromRect(x.bar.convert(x.bar.bounds, to: nil)) : "", "snapshot": x.u.preset, "snapshots": x.u.presetNames, "loaded": x.guest.view?.window === x.window,
                                   "visible": x.window.isVisible, "minimized": x.window.isMiniaturized, "level": x.window.level.rawValue])
         }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { $0.2 }
     }

@@ -46,7 +46,7 @@ def window(pid, out):
     n = w and number(pid, w['title']); im = n and picture(n, out)
     if not im: return 0.0
     f = rect(w['frame']); k = im.width / f[2]
-    return share(im.crop((0, int(28 * k), im.width, im.height)))
+    return share(im.crop((0, int(28 * k), im.width, im.height - int((rect(w.get('snapshot_bar')) or [0] * 4)[3] * k))))      # v82: without the snapshot bar
 def rack(pid, out):
     u = call('/ui'); c = next(iter(u['cards']), None)
     if not c or not c['open'] or c['pane_hidden']: return 0.0

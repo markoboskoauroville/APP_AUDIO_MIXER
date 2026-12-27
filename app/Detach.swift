@@ -181,6 +181,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
         if let f = Shell.savedFrame() { w.setFrame(f, display: false) }
         w.setFrameAutosaveName(Shell.frameName)
         Shell.sanitize(w)
+        Bench.home(w)
         window = w
         return w
     }

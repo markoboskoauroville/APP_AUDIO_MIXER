@@ -120,7 +120,7 @@ final class ProcessingWindow {
         w.title = "Other audio processing"; w.isReleasedWhenClosed = false; w.level = Bench.on ? .normal : .floating
         w.identifier = NSUserInterfaceItemIdentifier("aam.processing")
         w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true        // one title only: the view draws its own
-        w.contentView = NSHostingView(rootView: ProcessingView()); w.center()
+        w.contentView = NSHostingView(rootView: ProcessingView()); w.center(); Bench.home(w)
         window = w; front(w)
     }
     /// v75: the bench never comes forward (it activated itself here, and took the front window from him)

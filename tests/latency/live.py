@@ -35,7 +35,7 @@ class Live:
         if call('/apps')['apps']: s.close(); raise SystemExit('the bench does not use its own preferences: stopped before it could write into his')
         s.ear = subprocess.Popen([c + '/MacOS/arkaudiod'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         s.hello = json.loads(s.ear.stdout.readline())
-        if 'error' in s.hello: raise SystemExit(s.hello['error'])
+        if 'error' in s.hello: s.close(); raise SystemExit(s.hello['error'])
     def alive(s): return subprocess.run(['kill', '-0', str(s.pid)], capture_output=True).returncode == 0
     def tell(s, w): s.ear.stdin.write(w + '\n'); s.ear.stdin.flush()
     def read(s): s.tell('read'); return json.loads(s.ear.stdout.readline())
