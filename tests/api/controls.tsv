@@ -80,7 +80,7 @@ Processing.swift	proc-window-close	Button("Close") { ProcessingWindow.shared.clo
 Processing.swift	proc-window-close	let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 260), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
 Rack.swift	fx-undo	Button { Mixer.shared.undoRemove(s) } label: {
 Rack.swift	rack-in rack-place	Button(action: act) {
-Rack.swift	rack-in	button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
+Rack.swift	rack-in	button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in, with the plug-ins that were on. A click on one plug-in: in with that one alone" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
 Rack.swift	rack-place	button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { Mixer.shared.setRackPost(s, !s.rackPost) }
 Rack.swift	fx-add	Button { choosing = true } label: {
 Rack.swift	fx-window fx-window-close	end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
@@ -89,11 +89,13 @@ Rack.swift	fx-window fx-remove	Button(action: action) {
 Rack.swift	fx-remove fx-window	override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control) { popMenu() } }
 Rack.swift	fx-bypass fx-window	override func mouseUp(with e: NSEvent) {
 Rack.swift	fx-bypass fx-window	let a = ChipClick.act(e.clickCount)
+Rack.swift	fx-bypass fx-window	if e.clickCount == 1 { wasOut = s.rackOff ? Set(s.fx.filter { !$0.bypass }.map(\.id)) : nil }
+Rack.swift	fx-bypass fx-window	if a.flip { if e.clickCount == 2, let on = wasOut { Mixer.shared.rackOutAgain(s, on: on) } else { Mixer.shared.toggleBypass(s, u) } }
 Rack.swift	fx-remove fx-window	override func rightMouseDown(with e: NSEvent) { popMenu() }
 Rack.swift	fx-remove fx-window	for (t, a) in [("Remove \(u.short)", #selector(remove)), ("Open", #selector(open))] { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) }
 RackHost.swift	-component	Button(action: action) {
 RackHost.swift	fx-toggle	StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
-RackHost.swift	fx-bypass	StripeIcon(symbol: "power", tint: FXSlot.colour(OnOff.lamp(u)), size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
+RackHost.swift	fx-bypass	StripeIcon(symbol: "power", tint: FXSlot.colour(OnOff.lamp(u)), size: 12, help: u.silent ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
 RackHost.swift	fx-toggle	Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
 RackHost.swift	fx-down	StripeIcon(symbol: "arrow.up", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
 RackHost.swift	fx-up	StripeIcon(symbol: "arrow.down", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)

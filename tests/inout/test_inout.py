@@ -105,7 +105,7 @@ def main(shots):
                 do(n, out); time.sleep(0.3); same(n, out, how)
                 if n == A: v = level(A); check(abs(v - (DRY if out else wet)) < 0.005, f'{A}, {how}: the meter {"shows the sine as it came in, -20 dB" if out else "is the processed one again"}', (wet, v))
                 check(own(n) == [False, True], f'{n}, {how}: the plug-ins keep their own bypass', own(n))
-                f = slots(n); check(f[0] != lit[n][0] and f[1] == lit[n][1] and f[0] != f[1] if out else f == lit[n], f'{n}, {how}: the slots {"are empty, the one switched off stays grey" if out else "as before"}', f)       # v85: a rack that is out still tells on from off
+                f = slots(n); check(f == [lit[n][1]] * 2 if out else f == lit[n], f'{n}, {how}: the slots {"are all grey" if out else "as before"}', f)       # v87: a rack that is out shows every plug-in off
                 check(off(other) is False and off(B) is False, f'{n}, {how}: no other rack moves')
                 if shots and how == 'a click' and out and n == 'MASTER': click(A); bench.shot(shots + '/out.png'); click(A)
     # out by one way, in by another

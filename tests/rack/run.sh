@@ -4,4 +4,6 @@
 cd "$(dirname "$0")/../.." || exit 1
 A="build/Application Audio Mixer (Mantra).app"; B="$A/Contents/MacOS/AppAudioMixer"
 if [ ! -x "$B" ] || [ -n "$(find app icon build.sh -newer "$B" -type f | head -1)" ]; then ./build.sh >/dev/null 2>build/build.log || { grep error: build/build.log; echo "the build failed"; exit 1; }; fi
-python3 tools/test_v60.py "$A" "$@"
+python3 tools/test_v60.py "$A" "$@"; R=$?
+python3 tests/rack/test_alone.py "$A" "$@" || R=1        # v87 (AAM-IO3): In is out, a click on one plug-in turns on that one alone
+exit $R

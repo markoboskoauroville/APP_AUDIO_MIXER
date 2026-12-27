@@ -29,7 +29,7 @@ final class FXUnit: ObservableObject, Identifiable {
     @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
     @Published var rackOff = false                // v65: its strip's whole rack is bypassed (Strip.rackOff)
-    var silent: Bool { bypass || rackOff }        // what is heard; `bypass` alone is its own switch: saved, and drawn by the slot and the drawer (OnOff)
+    var silent: Bool { bypass || rackOff }        // what is heard, and drawn by the slot and the drawer (OnOff, v87); `bypass` alone is its own switch: saved, and back when In comes in
     @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
     @Published var presetNames: [String] = []
     @Published var open = false                   // v50: its interface is shown under its stripe; remembered with the rack
@@ -108,7 +108,19 @@ extension Mixer {
         prepare(s); saveRack(s); RackHost.shared.show(r.unit); RackHost.shared.refresh()
         return true
     }
-    func toggleBypass(_ s: Strip, _ u: FXUnit) { u.bypass.toggle(); Self.setBypass(u); saveRack(s) }
+    /// a plug-in's own switch: the slot, the drawer's card and POST /fx. v87 (Marko, 27.12.2026: "I can still click on any plug-in and enable
+    /// only that one ... it automatically comes on"): while the rack is out, the clicked one goes on alone and the rack comes in.
+    func toggleBypass(_ s: Strip, _ u: FXUnit) {
+        guard s.rackOff else { u.bypass.toggle(); Self.setBypass(u); saveRack(s); return }
+        for x in s.fx { x.bypass = x !== u }
+        saveRack(s); setRackOff(s, false)
+    }
+    /// v87: the rack out again with the switches it had: the second click of a double click takes the first one back
+    func rackOutAgain(_ s: Strip, on: Set<UUID>) {
+        setRackOff(s, true)
+        for x in s.fx { x.bypass = !on.contains(x.id) }
+        saveRack(s)
+    }
     /// v86 (Marko, 27.12.2026: "They are not just bypassed. They are basically sleeping."): off = faded out, then not rendered, then without
     /// its render resources; on = all of it back, and heard once its delay is filled (FXInput).
     static func setBypass(_ u: FXUnit) {
@@ -331,7 +343,7 @@ struct RackFoot: View {
             Image(systemName: "arrow.up").font(.system(size: 9, weight: .bold)).foregroundStyle(K.dim).frame(width: 12, height: Split.slot).noted(s.id, "arrow")
                 .help("The signal runs from the bottom up").accessibilityLabel("The signal runs from the bottom up")
                 .frame(maxWidth: .infinity, alignment: .leading)
-            button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
+            button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in, with the plug-ins that were on. A click on one plug-in: in with that one alone" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
             button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { Mixer.shared.setRackPost(s, !s.rackPost) }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: Split.slot).padding(.horizontal, 6)
@@ -373,8 +385,9 @@ extension View {
 /// and off a plugin in my drawer ... I don't see that reflected in the channel." The slot was grey for every plug-in of a rack that is out.
 enum OnOff {
     static let on = [Double(0xE9) / 255, Double(0x85) / 255, Double(0x3B) / 255], off = [0.55, 0.55, 0.55]
-    static func lamp(_ u: FXUnit) -> [Double] { u.bypass ? off : on }
-    static func json(_ u: FXUnit) -> [String: Any] { ["on": !u.bypass, "heard": !u.silent, "lamp": lamp(u)] }
+    /// v87 (AAM-IO3): a rack that is out shows every plug-in off
+    static func lamp(_ u: FXUnit) -> [Double] { u.silent ? off : on }
+    static func json(_ u: FXUnit) -> [String: Any] { ["on": !u.silent, "heard": !u.silent, "lamp": lamp(u)] }
 }
 /// v53: one effect's place in a strip: [window: open / close][name: click = bypass][x: remove, with UNDO]. All that can be done
 /// with an effect is done here, with the plugin side closed (the Effects slot of a Fairlight strip, its controls always shown).
@@ -392,7 +405,7 @@ struct FXSlot: View {
                 if !u.keyFrom.isEmpty { Image(systemName: "arrow.down.right").font(.system(size: 7, weight: .black)).foregroundStyle(ink) }      // v56: a sidechain source is set
                 Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass, from: u.keyFrom.isEmpty ? "" : u.keyName))
+                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.silent, from: u.keyFrom.isEmpty ? "" : u.keyName))
             end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
         }
         .slotFrame(FXSlot.colour(p.fill), edge: FXSlot.colour(p.edge))
@@ -410,10 +423,8 @@ struct FXSlot: View {
         return SlotInk.over(parts(m.tint(s === m.masterRack ? Master.id : s.id)), parts(SkinStore.shared.skin.panelBottom), 0.75)
     }
     static func paint(_ s: Strip, _ u: FXUnit) -> Paint {
-        // v85: on = orange, off = grey; on in a rack that is out = an orange outline, empty, as In itself is then
-        let lamp = OnOff.lamp(u), empty = !u.bypass && u.rackOff
-        let fill = u.bypass ? [0.27, 0.27, 0.27] : empty ? [0.1, 0.1, 0.1] : lamp
-        let ink = u.bypass ? [0.72, 0.72, 0.72] : empty ? lamp : SlotInk.on(fill), edge = empty ? lamp : fill
+        // v85: on = orange, off = grey; v87: every one of a rack that is out is off
+        let fill = u.silent ? [0.27, 0.27, 0.27] : OnOff.lamp(u), ink = u.silent ? [0.72, 0.72, 0.72] : SlotInk.on(fill), edge = fill
         guard u.floating else { return Paint(fill: fill, ink: ink, edge: edge, windowFill: fill, windowInk: ink) }
         let lit = parts(K.accent)
         return Paint(fill: fill, ink: ink, edge: edge, windowFill: lit, windowInk: SlotInk.on(lit))
@@ -442,13 +453,15 @@ struct ChipMouse: NSViewRepresentable {
 }
 final class ChipMouseView: NSView {
     var s: Strip?, u: FXUnit?
+    private var wasOut: Set<UUID>?                 // v87: the rack was out at the first click: the plug-ins whose own switch was on
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control) { popMenu() } }
     override func mouseUp(with e: NSEvent) {
         guard let s, let u, !e.modifierFlags.contains(.control), bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
         let a = ChipClick.act(e.clickCount)
-        if a.flip { Mixer.shared.toggleBypass(s, u) }
+        if e.clickCount == 1 { wasOut = s.rackOff ? Set(s.fx.filter { !$0.bypass }.map(\.id)) : nil }
+        if a.flip { if e.clickCount == 2, let on = wasOut { Mixer.shared.rackOutAgain(s, on: on) } else { Mixer.shared.toggleBypass(s, u) } }
         if a.open { PluginWindows.shared.open(s, u) }
     }
     override func rightMouseDown(with e: NSEvent) { popMenu() }
