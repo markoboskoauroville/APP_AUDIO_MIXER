@@ -48,8 +48,8 @@ struct Stripe: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()) }.buttonStyle(.plain).help(u.open ? "Close \(u.short)" : "Open \(u.short)")
                 if !i.compact { SnapControls(u: u).frame(width: 190) }
                 HStack(spacing: 0) {
-                    StripeIcon(symbol: "arrow.up", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)
-                    StripeIcon(symbol: "arrow.down", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
+                    StripeIcon(symbol: "arrow.up", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
+                    StripeIcon(symbol: "arrow.down", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)
                     StripeIcon(symbol: "xmark", help: "Remove \(u.short)") { m.removeEffect(s, u) }
                 }
             }.frame(height: 30)
@@ -188,7 +188,7 @@ final class RackHost: NSView {
     func lay() {
         scroll.frame = bounds
         guard bounds.width > 60, let s = strip else { total = 0; scroll.barOn = false; doc.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height); return }
-        let mine = s.fx.compactMap { cards[$0.id] }
+        let mine = s.fx.reversed().compactMap { cards[$0.id] }      // v84: as in the strip (RackView): the signal from the bottom up, s.fx[0] the lowest
         let p = RackMath.place(mine.map(\.item), width: bounds.width, view: bounds.height)
         total = p.total
         scroll.barOn = p.vbar

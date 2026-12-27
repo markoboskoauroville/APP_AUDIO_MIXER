@@ -95,8 +95,8 @@ RackHost.swift	-component	Button(action: action) {
 RackHost.swift	fx-toggle	StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
 RackHost.swift	fx-bypass	StripeIcon(symbol: "power", tint: u.bypass ? K.dim : .green, size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
 RackHost.swift	fx-toggle	Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
-RackHost.swift	fx-up	StripeIcon(symbol: "arrow.up", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)
-RackHost.swift	fx-down	StripeIcon(symbol: "arrow.down", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
+RackHost.swift	fx-down	StripeIcon(symbol: "arrow.up", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
+RackHost.swift	fx-up	StripeIcon(symbol: "arrow.down", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)
 RackHost.swift	fx-remove	StripeIcon(symbol: "xmark", help: "Remove \(u.short)") { m.removeEffect(s, u) }
 Rates.swift	in-rate out-rate strip-in-rate	Button { if let p = pick { p(r) } else { m.setDeviceRate(uid: uid, r) } } label: { if abs(r - now) < 0.5 { Label(Rates.label(r), systemImage: "checkmark") } else { Text(Rates.label(r)) } }
 Rates.swift	out-rate	Menu { RateItems(uid: m.defaultOut, also: true); if !m.rateLine.isEmpty { Text(m.rateLine) } } label: {
