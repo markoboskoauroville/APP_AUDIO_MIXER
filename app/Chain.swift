@@ -5,13 +5,19 @@ import AVFoundation
 import AudioToolbox
 
 /// where an effect takes its input from: the chain points these at the buffers before each render.
-/// v50: and how much of it is heard. The bypass is AAM's own, the same for every plugin: the plugin keeps running, and within 20 ms
-/// its sound is faded into the sound that went in, delayed by the plugin's own latency, so nothing clicks or jumps in time.
+/// v50: and how much of it is heard. The bypass is AAM's own, the same for every plugin: within 20 ms its sound is faded into the
+/// sound that went in, delayed by the plugin's own latency, so nothing clicks or jumps in time.
+/// v86: then it is not rendered any more (`rests`), only that delay goes on, and Mixer.setBypass takes its render resources away
+/// (`shut`). Switched on it first runs unheard until its own delay is filled again (`warm`), then it is faded in.
 final class FXInput {
     static let ring = 65536
     var in0: UnsafeMutablePointer<Float>?, in1: UnsafeMutablePointer<Float>?
     var want: Float = 1, wet: Float = 1            // 1 = the plugin, 0 = bypassed; wet follows want
     var late = 0                                   // the plugin's latency in samples
+    var shut = false                               // v86, main thread: never render it, whatever the fade says (it is, or is about to be, uninitialized)
+    private(set) var resting = false               // v86, audio thread: the last block did not render it
+    private(set) var renders = 0                   // v86, audio thread: how often it was rendered
+    private var warm = 0                           // v86, audio thread: frames it still runs unheard
     var chIn = 2, chOut = 2                        // v59: what the unit runs with (main thread, FXStart, before the chain has it)
     private let m0: UnsafeMutablePointer<Float>    // v59: the middle of the strip, for a unit that takes one channel
     private let r0: UnsafeMutablePointer<Float>, r1: UnsafeMutablePointer<Float>
@@ -32,8 +38,21 @@ final class FXInput {
         for i in 0..<n { r0[(at + i) & m] = a[i]; r1[(at + i) & m] = b[i] }
         at = (at + n) & m
     }
+    /// audio thread, before the render: true = this block goes past the plugin
+    @inline(__always) func rests(_ rate: Double) -> Bool {
+        if shut || (want == 0 && wet == 0) { wet = 0; resting = true; return true }
+        if resting { resting = false; warm = late + Int(rate * 0.05) }
+        renders &+= 1
+        return false
+    }
+    /// audio thread, instead of the render: what was kept, as late as the plugin would give it back
+    @inline(__always) func pass(_ a: UnsafeMutablePointer<Float>, _ b: UnsafeMutablePointer<Float>, _ n: Int) {
+        let m = FXInput.ring - 1, from = at - n - late + 2 * FXInput.ring
+        for i in 0..<n { let j = (from + i) & m; a[i] = r0[j]; b[i] = r1[j] }
+    }
     /// audio thread: the plugin's output, faded with what was kept
     @inline(__always) func mix(_ a: UnsafeMutablePointer<Float>, _ b: UnsafeMutablePointer<Float>, _ n: Int, _ rate: Double) {
+        if warm > 0 { warm -= n; pass(a, b, n); return }
         let w0 = wet, w1 = Fade.next(w0, to: want, frames: n, rate: rate)
         wet = w1
         if w0 == 1 && w1 == 1 { return }
@@ -161,6 +180,11 @@ final class FXChain {
         for k in 0..<units.count {
             let one = inputs[k].chOut == 1                                 // v59: a mono unit fills one buffer
             inputs[k].give(s0, s1, frames); inputs[k].keep(s0, s1, frames)
+            if inputs[k].rests(rate) {                                     // v86: off = asleep
+                keys[k]?.begin(frames); keys[k]?.end()                     // its key's ring goes on
+                if inputs[k].late > 0 { inputs[k].pass(d0, d1, frames); let t0 = s0, t1 = s1; s0 = d0; s1 = d1; d0 = t0; d1 = t1 }
+                ok &+= 1; continue
+            }
             out.count = one ? 1 : 2
             out[0].mNumberChannels = 1; out[0].mDataByteSize = UInt32(bytes); out[0].mData = UnsafeMutableRawPointer(d0)
             if !one { out[1].mNumberChannels = 1; out[1].mDataByteSize = UInt32(bytes); out[1].mData = UnsafeMutableRawPointer(d1) }

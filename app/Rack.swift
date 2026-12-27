@@ -21,6 +21,8 @@ final class FXUnit: ObservableObject, Identifiable {
     @Published var keyFrom = ""                   // v56: the id of the strip it listens to ("" = none); remembered with the rack
     var keyName = ""                              // and that strip's name, for when its app is not running
     var inited = false
+    var asleep = false                            // v86: off, and uninitialized: formats, callbacks and settings stay in it, its render resources are gone
+    var nap = 0, wakeMs = 0.0                     // v86: every change of the switch counts, so an older wish to sleep is void; how long the last start took
     var vc: NSViewController?
     weak var old: NSView?                         // v70: the interface let go last, until it is really gone (Mixer.loadView)
     var fresh = false                             // v69: `vc` came from the unit's own view factory, which makes a new one for every opening
@@ -93,7 +95,7 @@ extension Mixer {
             guard let k = s.removed.firstIndex(where: { $0.unit === u }) else { return }      // it came back meanwhile
             s.removed.remove(at: k); u.gone = true
             RackHost.shared.refresh()                            // its interface first, the plugin itself last
-            u.vc = nil
+            u.vc = nil; u.nap += 1; u.asleep = false
             if u.inited { AudioUnitUninitialize(u.unit); u.inited = false }
         }
     }
@@ -107,16 +109,46 @@ extension Mixer {
         return true
     }
     func toggleBypass(_ s: Strip, _ u: FXUnit) { u.bypass.toggle(); Self.setBypass(u); saveRack(s) }
+    /// v86 (Marko, 27.12.2026: "They are not just bypassed. They are basically sleeping."): off = faded out, then not rendered, then without
+    /// its render resources; on = all of it back, and heard once its delay is filled (FXInput).
     static func setBypass(_ u: FXUnit) {
+        u.nap += 1
+        if !u.silent { wake(u) }
+        if !u.asleep { readLatency(u) }                       // a sleeping unit may answer 0: its delay stays as it was
+        OSMemoryBarrier()                                     // the audio thread sees a started unit before it sees the switch
+        u.input.want = u.silent ? 0 : 1
+        if u.silent { u.input.shut = u.input.shut || u.asleep; sleep(u) } else { u.input.shut = false }
+    }
+    /// main thread, a moment after the fade: the audio thread is kept out first, then the unit gives its resources back
+    private static func sleep(_ u: FXUnit) {
+        guard u.inited else { return }
+        let k = u.nap
+        func still() -> Bool { u.nap == k && u.silent && u.inited }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard still() else { return }
+            u.input.shut = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {        // longer than any block (8192 frames at 44.1 kHz)
+                guard still() else { return }
+                AudioUnitUninitialize(u.unit); u.inited = false; u.asleep = true
+            }
+        }
+    }
+    private static func wake(_ u: FXUnit) {
+        if u.asleep {
+            let t = CACurrentMediaTime(), st = AudioUnitInitialize(u.unit)
+            u.wakeMs = (CACurrentMediaTime() - t) * 1000
+            u.asleep = false; u.inited = st == noErr           // refused: its render fails, the sound goes past it and the rack counts it as bad
+        } else if u.inited, u.input.resting, u.input.want == 0 { AudioUnitReset(u.unit, kAudioUnitScope_Global, 0) }     // no old echo left in it
+    }
+    private static func readLatency(_ u: FXUnit) {
         var t: Float64 = 0, z = UInt32(MemoryLayout<Float64>.size)
         if AudioUnitGetProperty(u.unit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0, &t, &z) == noErr, t > 0 {
             u.input.late = min(FXInput.ring - 2 * FXChain.cap, Int((t * max(u.rate, 1)).rounded()))
         } else { u.input.late = 0 }
-        u.input.want = u.silent ? 0 : 1
     }
     /// v65: the ids of the strips whose whole rack is bypassed, MASTER's too; kept in the settings file
     static var racksOff: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "rackOff") ?? []) }
-    /// the whole rack of a strip out of the sound, or back in: the menu and POST /rack. The plugins keep running and keep their own bypass.
+    /// the whole rack of a strip out of the sound, or back in: the menu and POST /rack. The plugins sleep and keep their own bypass.
     func setRackOff(_ s: Strip, _ on: Bool) {
         s.rackOff = on
         var ids = Self.racksOff; if on { ids.insert(s.id) } else { ids.remove(s.id) }
@@ -144,7 +176,7 @@ extension Mixer {
         var stopped = false
         func quiet() { if !stopped { if s.dsp.chain != nil { swap(nil); usleep(40_000) }; stopped = true } }     // the audio thread leaves first
         func runAt(_ u: FXUnit, _ r: Double) -> OSStatus {
-            if u.inited && u.rate == r { return noErr }
+            if (u.inited || u.asleep) && u.rate == r { return noErr }           // v86: a sleeping one keeps its formats
             if u.inited { quiet(); AudioUnitUninitialize(u.unit); u.inited = false }
             return Self.start(u, r)
         }
@@ -156,7 +188,7 @@ extension Mixer {
             for u in s.fx { let st = runAt(u, rate); if st != noErr { refused.append((u.name, st)) } }      // the others still play
         }
         var units: [AudioUnit] = [], inputs: [FXInput] = [], keys: [FXKey?] = []
-        for u in s.fx where u.inited && u.rate == rate { units.append(u.unit); inputs.append(u.input); keys.append(FXStart.inputs(u.unit) >= 2 ? u.key : nil) }
+        for u in s.fx where (u.inited || u.asleep) && u.rate == rate { units.append(u.unit); inputs.append(u.input); keys.append(FXStart.inputs(u.unit) >= 2 ? u.key : nil) }
         says(refused.map { Self.refusal($0.0, $0.1, rate: rate) }.joined(separator: "; "))
         s.rackRate = rate
         let c = units.isEmpty ? nil : FXChain(units, inputs, rate, stripRate: s.rate, keys: keys)
@@ -168,7 +200,7 @@ extension Mixer {
     /// one plugin set up and started at a rate (FXStart, Chain.swift)
     static func start(_ u: FXUnit, _ r: Double) -> OSStatus {
         let st = FXStart.start(u.unit, u.input, u.key, r)
-        if st == noErr { u.inited = true; u.rate = r; setBypass(u) }
+        if st == noErr { u.inited = true; u.asleep = false; u.rate = r; setBypass(u) }
         return st
     }
     /// a plugin that would not start, in plain words

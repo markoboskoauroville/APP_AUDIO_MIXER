@@ -206,6 +206,10 @@ enum Bench {
             }
             Latency.shared.apply()
             return ["ok": !m.strips.isEmpty, "error": m.strips.first?.error ?? "no strip", "block": m.strips.map { DevRate.block($0.aggID) }]
+        case "/bench/state":                                       // v86: {app, index}: the plug-in's settings as they are saved, a property list
+            guard let fx = Mixer.shared.find(b["app"] as? String ?? "")?.fx, fx.indices.contains(Int(num("index"))), let st = fx[Int(num("index"))].au.fullState,
+                  let d = try? PropertyListSerialization.data(fromPropertyList: st, format: .binary, options: 0) else { return ["ok": false] }
+            return ["ok": true, "state": d.base64EncodedString()]
         case "/bench/feed":                                        // v56: {app, sound: on | silent | gone}
             guard let s = Mixer.shared.find(b["app"] as? String ?? "") else { return ["ok": false, "error": "no such strip"] }
             let how = b["sound"] as? String ?? "on"

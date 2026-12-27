@@ -142,7 +142,7 @@ final class MasterBus {
     var json: [String: Any] {
         ["fx": rack.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open] as [String: Any]).merging($0.keyJson) { a, _ in a } }, "bypass": rack.rackOff, "fader": rack.rackPost ? "post" : "pre", "error": rack.fxError, "bus": running,
          "device": uid, "rate": Int(rack.rate), "rack_rate": Int(rack.rackRate), "feeds": members.count,
-         "rack": ["ok": rack.dsp.chain?.ok ?? 0, "bad": rack.dsp.chain?.bad ?? 0, "converts": rack.dsp.chain?.converts ?? false, "peak_in": Double(rack.dsp.place.seen), "peak_out": Double(rack.dsp.chain?.peakOut ?? 0)] as [String: Any]]
+         "rack": ["latency": rack.dsp.chain?.late ?? 0, "renders": rack.fx.map { $0.input.renders }, "ok": rack.dsp.chain?.ok ?? 0, "bad": rack.dsp.chain?.bad ?? 0, "converts": rack.dsp.chain?.converts ?? false, "peak_in": Double(rack.dsp.place.seen), "peak_out": Double(rack.dsp.chain?.peakOut ?? 0)] as [String: Any]]
     }
 }
 

@@ -39,7 +39,8 @@ extension FXUnit {
     /// for GET /apps and GET /status (MASTER's rack)
     var keyJson: [String: Any] {
         let r = key.reader, from: Any = keyFrom.isEmpty ? NSNull() : keyName
-        return ["sidechain_able": key.able, "sidechain": from,
+        return ["asleep": asleep, "latency": input.late, "wake_ms": wakeMs.rounded(toPlaces: 1),      // v86
+                "sidechain_able": key.able, "sidechain": from,
                 "sidechain_peak": Double(key.peak),
                 "sidechain_feed": ["pulls": key.pulls, "delay_frames": r?.delay ?? 0, "source_rate": Int(r?.inRate ?? 0), "rate": Int(r?.rate ?? 0),
                                    "underruns": r?.underruns ?? 0, "overruns": r?.overruns ?? 0, "dropped": r?.dropped ?? 0] as [String: Any]]
