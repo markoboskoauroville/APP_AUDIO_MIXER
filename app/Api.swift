@@ -137,7 +137,7 @@ final class Api {
         let cards: [[String: Any]] = (m.panelStrip?.fx ?? []).compactMap { u in
             guard let c = h.cards[u.id] else { return nil }
             return ["name": u.short, "open": u.open, "loaded": c.guest != nil, "frame": NSStringFromRect(c.frame), "in_window": NSStringFromRect(c.convert(c.bounds, to: nil)), "stripe": Double(c.spot.stripe), "plugin": NSStringFromSize(u.viewSize),
-                    "view": c.guest.map { NSStringFromRect($0.frame) } ?? "", "pane_hidden": c.pane.isHidden, "side_bar": bar(c.pane, up: false)]
+                    "view": c.guest.map { NSStringFromRect($0.frame) } ?? "", "pane_hidden": c.pane.isHidden, "side_bar": bar(c.pane, up: false)].merging(OnOff.json(c.u)) { a, _ in a }
         }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop), "menus": DrawnButtons.menus(Shell.shared.window)],   // v61
@@ -149,7 +149,7 @@ final class Api {
                 "racks": m.rackStrips.map(RackSizes.json),
                 "slots": m.rackStrips.flatMap { s in s.fx.map { u -> [String: Any] in
                     let p = FXSlot.paint(s, u)
-                    return ["app": s.name, "fill": p.fill, "ink": p.ink, "window_fill": p.windowFill, "window_ink": p.windowInk, "sidechain_mark": u.keyFrom.isEmpty ? [] : p.ink] } }]
+                    return ["app": s.name, "name": u.short, "fill": p.fill, "ink": p.ink, "edge": p.edge, "window_fill": p.windowFill, "window_ink": p.windowInk, "sidechain_mark": u.keyFrom.isEmpty ? [] : p.ink].merging(OnOff.json(u)) { a, _ in a } } }]
     }
     private func route(_ r: Req) -> (Int, String, Data) {
         let m = Mixer.shared

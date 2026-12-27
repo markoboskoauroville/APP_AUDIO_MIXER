@@ -93,7 +93,7 @@ Rack.swift	fx-remove fx-window	override func rightMouseDown(with e: NSEvent) { p
 Rack.swift	fx-remove fx-window	for (t, a) in [("Remove \(u.short)", #selector(remove)), ("Open", #selector(open))] { let i = NSMenuItem(title: t, action: a, keyEquivalent: ""); i.target = self; m.addItem(i) }
 RackHost.swift	-component	Button(action: action) {
 RackHost.swift	fx-toggle	StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
-RackHost.swift	fx-bypass	StripeIcon(symbol: "power", tint: u.bypass ? K.dim : .green, size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
+RackHost.swift	fx-bypass	StripeIcon(symbol: "power", tint: FXSlot.colour(OnOff.lamp(u)), size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
 RackHost.swift	fx-toggle	Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
 RackHost.swift	fx-down	StripeIcon(symbol: "arrow.up", help: "Later in the chain") { m.moveEffect(s, u, by: 1) }.disabled(i.n == i.count).opacity(i.n == i.count ? 0.35 : 1)
 RackHost.swift	fx-up	StripeIcon(symbol: "arrow.down", help: "Earlier in the chain") { m.moveEffect(s, u, by: -1) }.disabled(i.n == 1).opacity(i.n == 1 ? 0.35 : 1)

@@ -27,7 +27,7 @@ final class FXUnit: ObservableObject, Identifiable {
     @Published var viewSize = CGSize(width: 480, height: 300)
     @Published var bypass = false
     @Published var rackOff = false                // v65: its strip's whole rack is bypassed (Strip.rackOff)
-    var silent: Bool { bypass || rackOff }        // what is heard and drawn; `bypass` alone is its own switch, the one that is saved
+    var silent: Bool { bypass || rackOff }        // what is heard; `bypass` alone is its own switch: saved, and drawn by the slot and the drawer (OnOff)
     @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
     @Published var presetNames: [String] = []
     @Published var open = false                   // v50: its interface is shown under its stripe; remembered with the rack
@@ -332,9 +332,17 @@ struct EmptySlot: View {
 }
 extension View {
     /// the size, frame and corner of a slot, filled or empty
-    func slotFrame(_ fill: Color) -> some View {
-        frame(height: Split.slot).background(fill).clipShape(RoundedRectangle(cornerRadius: 3)).padding(.horizontal, 6)
+    func slotFrame(_ fill: Color, edge: Color = .clear) -> some View {
+        frame(height: Split.slot).background(fill).clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(edge, lineWidth: 1).allowsHitTesting(false)).padding(.horizontal, 6)
     }
+}
+/// v85 (AAM-D1): how a plug-in's own switch looks, the same in the strip's slot and on the drawer's card. Marko, 27.12.2026: "when I turn on
+/// and off a plugin in my drawer ... I don't see that reflected in the channel." The slot was grey for every plug-in of a rack that is out.
+enum OnOff {
+    static let on = [Double(0xE9) / 255, Double(0x85) / 255, Double(0x3B) / 255], off = [0.55, 0.55, 0.55]
+    static func lamp(_ u: FXUnit) -> [Double] { u.bypass ? off : on }
+    static func json(_ u: FXUnit) -> [String: Any] { ["on": !u.bypass, "heard": !u.silent, "lamp": lamp(u)] }
 }
 /// v53: one effect's place in a strip: [window: open / close][name: click = bypass][x: remove, with UNDO]. All that can be done
 /// with an effect is done here, with the plugin side closed (the Effects slot of a Fairlight strip, its controls always shown).
@@ -352,29 +360,31 @@ struct FXSlot: View {
                 if !u.keyFrom.isEmpty { Image(systemName: "arrow.down.right").font(.system(size: 7, weight: .black)).foregroundStyle(ink) }      // v56: a sidechain source is set
                 Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.silent, from: u.keyFrom.isEmpty ? "" : u.keyName))
+                .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.bypass, from: u.keyFrom.isEmpty ? "" : u.keyName))
             end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
         }
-        .slotFrame(FXSlot.colour(p.fill))
+        .slotFrame(FXSlot.colour(p.fill), edge: FXSlot.colour(p.edge))
     }
     /// v54: the colours a slot is painted with (the view and GET /ui take them from here). The fill is solid, so what the
     /// writing stands on is known.
-    struct Paint { let fill, ink, windowFill, windowInk: [Double] }
+    struct Paint { let fill, ink, edge, windowFill, windowInk: [Double] }
     private static func parts(_ c: Color) -> [Double] {
         let n = NSColor(c).usingColorSpace(.sRGB) ?? .gray
         return [Double(n.redComponent), Double(n.greenComponent), Double(n.blueComponent)]
     }
-    /// a slot's own colour (not bypassed), the empty one's too
+    /// the empty slot's colour: the strip's
     static func fill(_ s: Strip) -> [Double] {
         let m = Mixer.shared
         return SlotInk.over(parts(m.tint(s === m.masterRack ? Master.id : s.id)), parts(SkinStore.shared.skin.panelBottom), 0.75)
     }
     static func paint(_ s: Strip, _ u: FXUnit) -> Paint {
-        let fill = u.silent ? [0.27, 0.27, 0.27] : fill(s)
-        let ink = u.silent ? [0.72, 0.72, 0.72] : SlotInk.on(fill)
-        guard u.floating else { return Paint(fill: fill, ink: ink, windowFill: fill, windowInk: ink) }
+        // v85: on = orange, off = grey; on in a rack that is out = an orange outline, empty, as In itself is then
+        let lamp = OnOff.lamp(u), empty = !u.bypass && u.rackOff
+        let fill = u.bypass ? [0.27, 0.27, 0.27] : empty ? [0.1, 0.1, 0.1] : lamp
+        let ink = u.bypass ? [0.72, 0.72, 0.72] : empty ? lamp : SlotInk.on(fill), edge = empty ? lamp : fill
+        guard u.floating else { return Paint(fill: fill, ink: ink, edge: edge, windowFill: fill, windowInk: ink) }
         let lit = parts(K.accent)
-        return Paint(fill: fill, ink: ink, windowFill: lit, windowInk: SlotInk.on(lit))
+        return Paint(fill: fill, ink: ink, edge: edge, windowFill: lit, windowInk: SlotInk.on(lit))
     }
     static func colour(_ c: [Double]) -> Color { Color(.sRGB, red: c[0], green: c[1], blue: c[2]) }
     private func end(_ symbol: String, ink: Color, fill: Color, help: String, _ action: @escaping () -> Void) -> some View {

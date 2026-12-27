@@ -63,7 +63,7 @@ def main(d, shots):
     wet = meter(); shown = fill(A); right(A, pick=OFF); dry = meter()
     check(app().get('rack_bypass') is True and dry > wet + 0.1, 'Bypass rack: the sound goes past it', (wet, dry, app().get('rack_bypass')))
     check(own(A) == [False, True], 'the plug-ins keep their own bypass', own(A))
-    check(fill(A)[0] != shown[0] and fill(A)[0] == fill(A)[1], 'every slot is drawn grey', fill(A))
+    check(fill(A)[0] != shown[0] and fill(A)[1] == shown[1] and fill(A)[0] != fill(A)[1], 'the slot that is on is drawn empty, the one switched off stays grey', fill(A))      # v85
     check(right(A)[0] == strip(A, r=ON) + GENERAL, 'then it says Enable rack', right(A)[0])
     check(app(B).get('rack_bypass') is False and rack('master').get('bypass') is False, 'no other rack is touched')
     right(A, pick=ON); again = meter()

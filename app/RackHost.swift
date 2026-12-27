@@ -40,10 +40,10 @@ struct Stripe: View {
             HStack(spacing: 6) {
                 StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
                     .accessibilityIdentifier("plugin-open")
-                StripeIcon(symbol: "power", tint: u.bypass ? K.dim : .green, size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
+                StripeIcon(symbol: "power", tint: FXSlot.colour(OnOff.lamp(u)), size: 12, help: u.bypass ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
                 Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
                     Text("\(i.n)").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.dim)
-                    Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.silent ? K.dim : K.ink).lineLimit(1).truncationMode(.tail)
+                    Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.bypass ? K.dim : K.ink).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()) }.buttonStyle(.plain).help(u.open ? "Close \(u.short)" : "Open \(u.short)")
                 if !i.compact { SnapControls(u: u).frame(width: 190) }
