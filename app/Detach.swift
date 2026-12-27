@@ -86,9 +86,21 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
     /// the menu is built fresh from CoreAudio each time it opens; a device unplugged meanwhile makes setDefault fail, nothing else
     func showOutputMenu() {
         guard let it = item else { return }
+        it.menu = deviceMenu(); it.button?.performClick(nil); it.menu = nil      // menu only for this click, so the left click stays as it was
+    }
+    func deviceMenu() -> NSMenu {
         let m = Mixer.shared; m.refreshOuts()
         let menu = NSMenu();
-        // v45: the input first, then the output (Marko, 15.12.2026)
+        // v83: the outputs first, then the inputs (Marko, 27.12.2026: "output devices should be first and input devices should be second")
+        let head = NSMenuItem(title: "Output device", action: nil, keyEquivalent: ""); head.isEnabled = false
+        head.image = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: nil); menu.addItem(head)
+        for d in m.outs {
+            let mi = NSMenuItem(title: d.name, action: #selector(pickOutput(_:)), keyEquivalent: "")
+            mi.target = self; mi.representedObject = d.uid; mi.state = d.uid == m.defaultOut ? .on : .off
+            menu.addItem(mi)
+        }
+        if m.outs.isEmpty { let n = NSMenuItem(title: "No output device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
+        menu.addItem(.separator())
         let ins = Inputs.shared; ins.refresh()
         let ih = NSMenuItem(title: "Input device", action: nil, keyEquivalent: ""); ih.isEnabled = false
         ih.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil); menu.addItem(ih)
@@ -99,19 +111,10 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
         }
         if ins.list.isEmpty { let n = NSMenuItem(title: "No input device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
         menu.addItem(.separator())
-        let head = NSMenuItem(title: "Output device", action: nil, keyEquivalent: ""); head.isEnabled = false
-        head.image = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: nil); menu.addItem(head)
-        for d in m.outs {
-            let mi = NSMenuItem(title: d.name, action: #selector(pickOutput(_:)), keyEquivalent: "")
-            mi.target = self; mi.representedObject = d.uid; mi.state = d.uid == m.defaultOut ? .on : .off
-            menu.addItem(mi)
-        }
-        if m.outs.isEmpty { let n = NSMenuItem(title: "No output device", action: nil, keyEquivalent: ""); n.isEnabled = false; menu.addItem(n) }
-        menu.addItem(.separator())
         for (t, a) in [("Show mixer", #selector(showFromMenu)), ("Check for an update", #selector(updateFromMenu)), ("Quit AAM", #selector(quitFromMenu))] {
             let mi = NSMenuItem(title: t, action: a, keyEquivalent: ""); mi.target = self; menu.addItem(mi)
         }
-        it.menu = menu; it.button?.performClick(nil); it.menu = nil      // menu only for this click, so the left click stays as it was
+        return menu
     }
     @objc func showFromMenu() { showWindow() }
     @objc func updateFromMenu() { Updater.checkAtStart(delay: 0, manual: true) }

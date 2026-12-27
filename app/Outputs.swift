@@ -182,7 +182,7 @@ final class Inputs: ObservableObject {
     }
     private func look() { let r = DevRate.rate(uid: def); if r != rate { rate = r } }
     func name(_ uid: String) -> String { list.first { $0.uid == uid }?.name ?? (uid.isEmpty ? "none" : "not connected") }
-    @discardableResult func setDefault(_ d: OutDev) -> Bool { let ok = Ins.setDefault(d); DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.refresh() }; return ok }
+    @discardableResult func setDefault(_ d: OutDev) -> Bool { if Bench.on { Bench.askedIn = d.name; return true }; let ok = Ins.setDefault(d); DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.refresh() }; return ok }
 }
 
 /// in the header, left of the output: the Mac's default input, and a menu to switch it

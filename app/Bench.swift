@@ -129,7 +129,7 @@ enum Bench {
     private static var pick: String? = ""
     static var menu: [String] = [], menuMore: [String: [String]] = [:]
     /// v65: the output MASTER's menu asked for
-    static var askedOut = ""
+    static var askedOut = "", askedIn = ""                          // v83: and the input
     static func took(_ m: NSMenu) -> Bool {
         menu = m.items.map { $0.isSeparatorItem ? "-" : $0.title }
         let sub = m.items.first { $0.title == "Output" }?.submenu
@@ -173,6 +173,13 @@ enum Bench {
         case "/bench/right":                                       // v64: a right click at x, y; pick = an entry, open = really open the menu
             pick = b["open"] as? Bool == true ? nil : (b["pick"] as? String ?? ""); menu = []; menuMore = [:]
             event(.rightMouseDown, p, w, 1); event(.rightMouseUp, p, w, 1); return ["ok": true]
+        case "/bench/iconmenu":                                    // v83: the right-click menu of the menu-bar icon (the bench has no icon): its rows; pick = a row, open = open it over the window
+            let mn = Shell.shared.deviceMenu()
+            let rows = mn.items.map { ["title": $0.isSeparatorItem ? "-" : $0.title, "on": $0.state == .on, "enabled": $0.isEnabled && !$0.isSeparatorItem, "kind": $0.action.map(NSStringFromSelector) ?? ""] as [String: Any] }
+            askedOut = ""; askedIn = ""
+            if let k = (b["pick"] as? NSNumber)?.intValue, mn.items.indices.contains(k), ["pickInput:", "pickOutput:"].contains(rows[k]["kind"] as? String) { mn.performActionForItem(at: k) }
+            if b["open"] as? Bool == true { RunLoop.main.perform(inModes: [.common]) { mn.popUp(positioning: nil, at: cv.convert(p, from: nil), in: cv) } }
+            return ["ok": true, "rows": rows, "asked_output": askedOut, "asked_input": askedIn]
         case "/bench/master":                                      // v65: MASTER's stand-in: {settable?, can_mute?}
             let ms = Master.shared
             if let on = b["settable"] as? Bool { ms.settable = on }
