@@ -142,6 +142,7 @@ final class Api {
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop), "menus": DrawnButtons.menus(Shell.shared.window)],   // v61
                 "latency": Latency.shared.drawn,                                                                   // v71
+                "latency_text": Latency.shared.drawnReadout,                                                       // v89
                 "front": StripMenu.drawn(), "menu": Bench.menu, "menu_more": Bench.menuMore,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
                 "window": NSStringFromSize(w), "selected": Selection.shared.id ?? NSNull() as Any, "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
@@ -163,7 +164,7 @@ final class Api {
                          "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51); input = the Mac's default input the same way, inputs = every input device (v73)",
                          "POST /rate": "{input: name, uid or \"default\" (an input device, v73) | device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
-                         "GET /latency": "the latency setting (v71): mode, the block in frames, the blocks of the three modes; since the last change or reset: dropouts (blocks that never came), late (blocks that took longer than they last), busiest (the largest share of a block the work took, 1 = all of it), per strip too",
+                         "GET /latency": "the latency setting (v71): mode, the block in frames, the blocks of the three modes; shown, shown_frames, shown_ms (v89): the readout behind High, the block the output device granted and how long one lasts at its rate; since the last change or reset: dropouts (blocks that never came), late (blocks that took longer than they last), busiest (the largest share of a block the work took, 1 = all of it), per strip too",
                          "POST /latency": "{mode?: low | mid | high, reset?: true}  the block changes under the running sound, racks stay; reset = the counters to 0 (v71)",
                          "GET /hidden": "the ids of the strips hidden from the window (hidden is not muted), and whether they are shown now (v64)",
                          "POST /hidden": "{app: name or id, hide: bool}  hide or unhide one strip; {show: bool}  show or hide the hidden ones (v64)",

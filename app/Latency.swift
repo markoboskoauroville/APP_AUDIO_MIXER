@@ -46,6 +46,27 @@ final class Latency: ObservableObject {
     var trial: UInt32?                     // the bench only: a block that is no setting (tests/latency/table.py)
     private var since = Date(), gone = 0   // the dropouts of strips that have left
     var want: UInt32 { trial ?? mode.frames }
+    /// v89 (Marko, 26.12.2026: "how many samples are in the buffer and what is the latency. So make it slash"): what the OUTPUT device
+    /// really granted this app (read back, never the number the mode asked for) and how long one such block lasts at its real rate
+    struct Readout: Equatable {
+        var frames = 0, ms = 0.0
+        var text: String { frames > 0 ? String(format: "%d / %.1f ms", frames, ms) : "" }
+    }
+    @Published private(set) var readout = Readout()
+    var readFrom = ""                      // the bench only: a BlackHole that stands in for the Mac's output
+    var place = CGRect.zero                // where the window draws it, for GET /ui
+    private var look: Timer?
+    private init() {
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.read() }       // a new output device or a new rate shows by itself
+        RunLoop.main.add(t, forMode: .common); look = t
+        DispatchQueue.main.async { [weak self] in self?.read() }
+    }
+    func read() {
+        let d = Mixer.device(uid: readFrom.isEmpty ? Mixer.defaultOutputUID() : readFrom)
+        let frames = Int(Latency.give(d, want)), rate = DevRate.rate(d)
+        let now = frames > 0 && rate > 0 ? Readout(frames: frames, ms: Double(frames) * 1000 / rate) : Readout()
+        if now != readout { readout = now }
+    }
 
     /// this app's block on a device; returns what the device then says it is
     @discardableResult static func give(_ d: AudioObjectID, _ frames: UInt32) -> UInt32 {
@@ -73,7 +94,7 @@ final class Latency: ObservableObject {
             if let b = s.bridge, was != want { b.follow(DevRate.block(s.aggID), out: want) }
         }
         MasterBus.shared.follow(block: want)
-        zero()
+        zero(); read()
     }
     private var watches: [IOWatch] { Mixer.shared.strips.map { $0.dsp.watch } + [MasterBus.shared.rack.dsp.watch] }
     func zero() { watches.forEach { $0.zero() }; dry0 = dry; gone = 0; since = Date() }
@@ -84,6 +105,10 @@ final class Latency: ObservableObject {
     var dropouts: Int { watches.reduce(0) { $0 + $1.gaps } + max(0, dry - dry0) + gone }
 
     var short: [String: Any] { ["mode": mode.rawValue, "frames": Int(want), "dropouts": dropouts] }
+    /// the readout as the window shows it, for GET /ui
+    var drawnReadout: [String: Any] {
+        ["text": readout.text, "frames": readout.frames, "ms": readout.ms, "ink": RackFoot.orangeLook(solid: false).ink, "x": Double(place.midX), "y": Double(place.midY)]
+    }
     var json: [String: Any] {
         func one(_ name: String, _ w: IOWatch, _ rate: Double) -> [String: Any] {
             ["app": name, "frames": w.frames, "block_ms": (Double(w.frames) * 1000 / max(rate, 1)).rounded(toPlaces: 2), "dropouts": w.gaps, "lost_frames": w.lost, "late": w.late, "busiest": w.busiest.rounded(toPlaces: 3)]
@@ -91,7 +116,8 @@ final class Latency: ObservableObject {
         var rows = Mixer.shared.strips.map { one($0.name, $0.dsp.watch, $0.rate) }
         let bus = MasterBus.shared
         if bus.running { rows.append(one("MASTER", bus.rack.dsp.watch, bus.rack.rate)) }
-        return ["ok": true, "mode": mode.rawValue, "frames": Int(want), "modes": Dictionary(uniqueKeysWithValues: LatencyMode.allCases.map { ($0.rawValue, Int($0.frames)) }),
+        read()
+        return ["ok": true, "mode": mode.rawValue, "frames": Int(want), "shown": readout.text, "shown_frames": readout.frames, "shown_ms": readout.ms, "modes": Dictionary(uniqueKeysWithValues: LatencyMode.allCases.map { ($0.rawValue, Int($0.frames)) }),
                 "dropouts": dropouts, "late": watches.reduce(0) { $0 + $1.late }, "busiest": (watches.map(\.busiest).max() ?? 0).rounded(toPlaces: 3),
                 "since_s": Date().timeIntervalSince(since).rounded(toPlaces: 1), "strips": rows]
     }
@@ -122,6 +148,11 @@ struct LatencySwitch: View {
                 }.buttonStyle(.plain).focusEffectDisabled().pressHover().help(Self.help[m] ?? "")
                     .accessibilityLabel("Latency " + m.rawValue).accessibilityValue(m == l.mode ? "on" : "off").accessibilityIdentifier("latency." + m.rawValue)
             }
+            // v89: one readout behind High, the letters and the orange of the buttons, no box
+            Text(l.readout.text).font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(RackFoot.orangeLook(solid: false).ink))
+                .monospacedDigit().padding(.leading, 3)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { l.place = $0 }
+                .help("Samples in the output's buffer / the time one buffer lasts").accessibilityLabel("Buffer and latency").accessibilityValue(l.readout.text).accessibilityIdentifier("latency.readout")
         }
     }
 }

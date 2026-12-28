@@ -335,7 +335,8 @@ def paper(table):
     check(len(set(ids)) == len(ids), 'no row stands twice'); lost = set(CHECKS) - set(ids) - set(HELP); check(not lost, 'no check without a row', lost)
 def missing(r): return 'MISSING' in r['route']
 def walk(table, only):
-    by = {r['id']: r for r in table}; post('/bench/size', w=1400, h=800); post('/bench/master', settable=True, can_mute=True); time.sleep(1)
+    # 1600 wide: a header that changes its rows (DUCK showing) leaves DUCK DEPTH's accessibility value empty; v88 did so at 1300, v89's readout moves that to 1400
+    by = {r['id']: r for r in table}; post('/bench/size', w=1600, h=800); post('/bench/master', settable=True, can_mute=True); time.sleep(1)
     for i, f in CHECKS.items():
         if only and i in by and missing(by[i]) and i not in only: print(f'--    {i}: not in this gate'); continue
         called.clear(); why = ''

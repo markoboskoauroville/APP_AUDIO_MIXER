@@ -199,6 +199,7 @@ enum Bench {
         case "/bench/live":                                        // v71: {pids, out: device uid, frames?: a block that is no setting, stall_ms?}
             if let ms = b["stall_ms"] as? NSNumber { IOWatch.stall = ms.uint32Value * 1000; return ["ok": true] }
             let m = Mixer.shared
+            if let u = b["readout"] as? String { Latency.shared.readFrom = u; Latency.shared.read(); return ["ok": true] }
             if let f = b["frames"] as? NSNumber { Latency.shared.trial = f.uint32Value }
             if let u = b["out"] as? String {
                 real = true; look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); m.scan()

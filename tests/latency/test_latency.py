@@ -2,7 +2,7 @@
 """v71 (AAM-L1): Low / Mid / High beside the version, and a dropout counter. Part 1 on the bench: the buttons, the API, saved. Part 2 on real
 CoreAudio (live.py: BlackHole 2ch, nothing on a speaker): the block and the round trip really change, the racks stay, quick switching, 2 minutes of Low.
   test_latency.py <AAM.app> [picture folder] [--short]      exit 0 = green.  v70 is red."""
-import os, sys, tempfile, shutil, subprocess, time
+import os, sys, tempfile, shutil, subprocess, time, json
 from live import Live, PLUGS, until, bench, call
 fails = []
 def check(ok, what, seen=''):
@@ -11,6 +11,18 @@ def check(ok, what, seen=''):
 MODES = ('low', 'mid', 'high')
 ORANGE, DARK = [0xD2, 0x69, 0x1E], [26, 26, 26]                  # PRE's colour; the ground of an empty button
 def button(k): return next((b for b in call('/ui')['buttons']['front'] if b['id'] == k), None)
+def devread(d, frames, uid=None):
+    exe = d + '/devread'
+    if not os.path.exists(exe): subprocess.run(['swiftc', '-o', exe, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'DevRead.swift')], check=True, capture_output=True)
+    return json.loads(subprocess.run([exe, str(frames), *([uid] if uid else [])], capture_output=True, text=True).stdout)
+def readout(d, m, frames, uid=None):
+    """v89 (AAM-N1): '<frames> / <ms> ms' behind High: the frames the output device grants and the length of that one block, both read here"""
+    want = devread(d, frames, uid); ms = want['frames'] * 1000 / want['rate']
+    until(lambda: (call('/ui').get('latency_text') or {}).get('frames') == want['frames'] and abs(call('/ui')['latency_text']['ms'] - ms) <= 0.05, 1)
+    t, r = call('/ui').get('latency_text') or {}, call('/latency')
+    check(t.get('frames') == want['frames'] and abs(t.get('ms', -9) - ms) <= 0.05 and t.get('text') == f"{want['frames']} / {ms:.1f} ms", f"{m}: the readout says {want['frames']} / {ms:.1f} ms within 1 s, as the device itself does", t)
+    check((r.get('shown_frames'), r.get('shown')) == (t.get('frames'), t.get('text')) and abs(r.get('shown_ms', -9) - ms) <= 0.05, f'{m}: GET /latency carries the same', r)
+    return t
 def ui(d, shots):
     r = call('/latency'); check(r.get('mode') == 'mid' and set(r.get('modes', {})) == set(MODES), 'GET /latency: Mid until he chooses', r)
     if r.get('mode') is None: return
@@ -28,7 +40,18 @@ def ui(d, shots):
         check(r['mode'] == m and [k for k in MODES if u[k]['on']] == [m], f'a click on {m}: in the state and alone lit', (r['mode'], u))
         # v79 (AAM-L2), his word: like PRE: the chosen one filled orange, the others an outline only, never green
         rgb = lambda c: [round(255 * v) for v in c]
+        t = readout(d, m, f[m])
+        rgb = lambda c: [round(255 * v) for v in c]
+        check(rgb(t.get('ink', [])) == ORANGE, f'{m}: the readout is written in the orange of the buttons, no green', t)
+        h = button('latency.high'); check(h and h['x'] < t.get('x', -1) < h['x'] + 90, f'{m}: it stands right after High', (h, t))
         check(all(u[k].get('solid') is (k == m) and rgb(u[k].get('lamp', [])) == ORANGE and rgb(u[k].get('ground', [])) == (ORANGE if k == m else DARK) for k in MODES), f'{m} is filled orange like PRE, the others are an outline only', u)
+    # the rate of the device changes: the ms follow (a BlackHole stands in for the output; the bench may set no other rate)
+    bh = 'BlackHole16ch_UID'
+    was = devread(d, f['low'], bh)['rate']; call('/bench/live', {'readout': bh})
+    try:
+        for hz in (44100, 96000):
+            call('/rate', {'device': bh, 'rate': hz}); time.sleep(0.5); readout(d, f'BlackHole 16ch at {hz}', f['low'], bh)
+    finally: call('/rate', {'device': bh, 'rate': int(was)}); call('/bench/live', {'readout': ''})
     check(call('/status')['latency']['mode'] == 'low', 'it is in GET /status')
     for bad in ({'mode': 'lower'}, {}, {'mode': 3}): check('error' in call('/latency', bad), f'a wrong call is refused: {bad}')
     bench.stop(clean=False); bench.start(d); check(call('/latency')['mode'] == 'low', 'kept over a restart')
@@ -40,6 +63,7 @@ def live(l, short):
         call('/latency', {'mode': m}); r = l.run(6); f = r['app']['modes'][m]; a = l.strip()
         way[m] = r['latency'][0][0] if r['latency'] else None
         check(a['debug']['out_bytes'] == f * 8 and r['app']['strips'][0]['frames'] == f, f'{m}: the audio thread gets blocks of {f}', (a['debug'], r['app']['strips']))
+        check(r['app'].get('shown_frames') == a['debug']['out_bytes'] // 8, f'{m}: the readout names the block the audio thread really gets', r['app'].get('shown'))
         check(r['peak'] > 0.04 and r['breaks'] == 0 and r['app']['dropouts'] == 0, f'{m}: the sound comes back whole; round trip {way[m]} samples = {(way[m] or 0) * 1000 / r["rate"]:.1f} ms', r)
         check(r['block'] == l.hello['block'], f'{m}: the player beside it on the same device keeps its own block', r['block'])
     check(None not in way.values() and way['low'] < way['mid'] < way['high'], 'the round trip rises from Low to High', way)
