@@ -59,10 +59,11 @@ let st = AudioDeviceCreateIOProcIDWithBlock(&p, dev, DispatchQueue(label: "ear",
         h.frames += n
     }
 }
-guard st == noErr, AudioDeviceStart(dev, p) == noErr else { say(["error": "the device would not start"]); exit(2) }
+guard st == noErr, env["EAR_HUSH"] != nil || AudioDeviceStart(dev, p) == noErr else { say(["error": "the device would not start"]); exit(2) }
 say(["ready": true, "pid": Int(getpid()), "rate": rate, "block": Int(get(dev, kAudioDevicePropertyBufferFrameSize, UInt32(0)))])
 if other != nil { _ = fromHim() }                      // his own "ready"
 while let l = readLine() {
+    if l == "hush" { AudioDeviceStop(dev, p); continue }
     if other != nil { toOther.fileHandleForWriting.write(Data((l + "\n").utf8)); if l == "read" { print(fromHim()); fflush(stdout) }; continue }
     os_unfair_lock_lock(&lock); let r = h; if l == "mark" { wantMark = true }; os_unfair_lock_unlock(&lock)
     if l == "read" {

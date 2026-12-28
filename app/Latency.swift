@@ -104,7 +104,9 @@ final class Latency: ObservableObject {
     /// the longest way of the strips that sound; while none does, of those that stand ready; nil = none is built
     private func longest() -> Way? {
         let up = Mixer.shared.strips.filter { $0.aggID != kAudioObjectUnknown && $0.procID != nil && $0.rate > 0 }, on = up.filter { $0.sounding }
-        return (on.isEmpty ? up : on).map(way).max { $0.ms < $1.ms }
+        let ways = (on.isEmpty ? up : on).map(way), sure = ways.filter { $0.read }
+        // v93: in silence a way whose bus was never read says nothing: the ones that were read stay
+        return (on.isEmpty && !sure.isEmpty ? sure : ways).max { $0.ms < $1.ms }
     }
     private func way(_ s: Strip) -> Way {
         // on the device its tap is clocked by: the output, or with a converter the device the app plays into
