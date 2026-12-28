@@ -9,11 +9,12 @@ setvbuf(stdout, nil, _IOLBF, 0)
 func say(_ o: [String: Any]) { print(String(decoding: try! JSONSerialization.data(withJSONObject: o), as: UTF8.self)); fflush(stdout) }
 func adr(_ s: AudioObjectPropertySelector) -> AudioObjectPropertyAddress { AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0) }
 func get<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ z: T) -> T { var a = adr(s), v = z, n = UInt32(MemoryLayout<T>.size); AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v); return v }
-var ua = adr(kAudioHardwarePropertyTranslateUIDToDevice), uid = "BlackHole2ch_UID" as CFString, dev = AudioObjectID(0), un = UInt32(4)
+var ua = adr(kAudioHardwarePropertyTranslateUIDToDevice), uid = (ProcessInfo.processInfo.environment["EAR_UID"] ?? "BlackHole2ch_UID") as CFString, dev = AudioObjectID(0), un = UInt32(4)
 _ = withUnsafePointer(to: &uid) { AudioObjectGetPropertyData(1, &ua, UInt32(MemoryLayout<CFString>.size), $0, &un, &dev) }
 let def = get(1, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0)), rate = get(dev, kAudioDevicePropertyNominalSampleRate, 0.0)
 guard dev != 0, dev != def, rate > 0 else { say(["error": "no BlackHole 2ch, or it is the default output: not run"]); exit(2) }
 if let v = ProcessInfo.processInfo.environment["EAR_BLOCK"].flatMap(UInt32.init) { var a = adr(kAudioDevicePropertyBufferFrameSize), n = v; AudioObjectSetPropertyData(dev, &a, 0, nil, 4, &n) }      // this program's own block
+let see = Float(ProcessInfo.processInfo.environment["EAR_SEE"] ?? "") ?? 0.02      // a device whose own volume is low (BlackHole 16ch) gives the pulse back smaller
 let amp = 0.05, w = 2 * Double.pi * 440 / rate, k2 = 2 * cos(w), sec = Int(rate)
 struct Heard { var frames = 0, breaks = 0, silent = 0, worst = 0.0, own = 0, late: [Int: Int] = [:], noPulse = 0, peak = 0.0 }
 var h = Heard(), y1 = 0.0, y2 = 0.0, hold = 0, next = -1.0, seenAt = -1, wantMark = false, lock = os_unfair_lock_s()
@@ -35,7 +36,7 @@ let st = AudioDeviceCreateIOProcIDWithBlock(&p, dev, DispatchQueue(label: "ear",
             let x = Double(d[f * c]), off = abs(x - (k2 * y1 - y2)); y2 = y1; y1 = x
             h.peak = max(h.peak, abs(x)); if x == 0 { h.silent += 1 }
             if hold > 0 { hold -= 1 } else if off > 2e-4 { h.breaks += 1; h.worst = max(h.worst, off); hold = 480 }
-            if c > 1, d[f * c + 1] > 0.02, it + f > seenAt + 100 { seenAt = it + f; h.late[(it + f) % sec, default: 0] += 1 }
+            if c > 1, d[f * c + 1] > see, it + f > seenAt + 100 { seenAt = it + f; h.late[(it + f) % sec, default: 0] += 1 }
         }
         h.frames += n
     }

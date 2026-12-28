@@ -16,11 +16,12 @@ def devread(d, frames, uid=None):
     if not os.path.exists(exe): subprocess.run(['swiftc', '-o', exe, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'DevRead.swift')], check=True, capture_output=True)
     return json.loads(subprocess.run([exe, str(frames), *([uid] if uid else [])], capture_output=True, text=True).stdout)
 def readout(d, m, frames, uid=None):
-    """v89 (AAM-N1): '<frames> / <ms> ms' behind High: the frames the output device grants and the length of that one block, both read here"""
+    """v89 (AAM-N1): the frames the output device grants, read here too; v91 (AAM-N2): behind the slash the way through the mixer (test_through.py proves it by a click)"""
     want = devread(d, frames, uid); ms = want['frames'] * 1000 / want['rate']
     until(lambda: (call('/ui').get('latency_text') or {}).get('frames') == want['frames'] and abs(call('/ui')['latency_text']['ms'] - ms) <= 0.05, 1)
     t, r = call('/ui').get('latency_text') or {}, call('/latency')
-    check(t.get('frames') == want['frames'] and abs(t.get('ms', -9) - ms) <= 0.05 and t.get('text') == f"{want['frames']} / {ms:.1f} ms", f"{m}: the readout says {want['frames']} / {ms:.1f} ms within 1 s, as the device itself does", t)
+    thr = (2 * want['frames'] + 2048 * want['rate'] / 48000 + 1072 - 512) * 1000 / want['rate'] + 1       # the measured law, docs/v91/TABLE.md
+    check(t.get('frames') == want['frames'] and abs(t.get('ms', -9) - ms) <= 0.05 and abs(t.get('through_ms', -9) - thr) <= 0.1 and t.get('text') == f"{want['frames']} / {t.get('through_ms', 0):.1f} ms", f"{m}: the readout says {want['frames']} / {thr:.1f} ms within 1 s", t)
     check((r.get('shown_frames'), r.get('shown')) == (t.get('frames'), t.get('text')) and abs(r.get('shown_ms', -9) - ms) <= 0.05, f'{m}: GET /latency carries the same', r)
     return t
 def ui(d, shots):
