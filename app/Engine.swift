@@ -445,8 +445,8 @@ final class Mixer: ObservableObject {
             let c = d.chain
             if let c = c { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
             if let k = d.key { KeyTap.write(k, c, inData, outData, skip: d.inSkip) }
-            if let f = d.feed { f.write(outData) }
-            if let b = bridge { b.push(outData) }
+            if let f = d.feed { f.write(outData, outTime, hz) }
+            if let b = bridge { b.push(outData, outTime) }
         }
         guard st == noErr, let pp = p else { fail(s, "no IOProc (\(st))"); return }
         s.procID = pp

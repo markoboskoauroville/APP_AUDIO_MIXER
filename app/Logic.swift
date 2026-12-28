@@ -310,6 +310,8 @@ final class FrameRing {
     }
     deinit { data.deallocate(); pos.deallocate() }
     var fill: Int { pos[0] - pos[8] }
+    var written: Int { pos[0] }                         // v92: read by the writer
+    var taken: Int { pos[8] }                           // v92: read by the reader
     /// writer: as many frames as fit; the rest is NOT written (the caller counts it as an overrun)
     @discardableResult func write(_ src: UnsafePointer<Float>, frames: Int) -> Int {
         let w = pos[0], r = pos[8]

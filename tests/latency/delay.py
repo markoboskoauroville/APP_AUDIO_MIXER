@@ -4,9 +4,9 @@ The ear plays one pulse a second into the device and hears the device: alone fir
 tapping it (app -> tap -> mixer -> device).   delay.py <AAM.app>"""
 import sys, tempfile, time
 from live import *
-def way(l, s=6, settle=2.0):
+def way(l, s=6, settle=2.0, least=0.04):
     time.sleep(settle); l.tell('mark'); time.sleep(s); r = l.read()
-    assert r['peak'] > 0.04 and r['latency'], ('no signal', r)             # the signal is alive
+    assert r['peak'] > least and r['latency'], ('no signal', r)             # the signal is alive
     n, hits = r['latency'][0]; assert hits >= s - 2, ('the pulse does not stand still', r['latency'])
     return n, r
 if __name__ == '__main__':

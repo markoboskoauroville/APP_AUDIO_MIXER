@@ -13,12 +13,13 @@ final class BusFeed {
     private let wtmp: UnsafeMutablePointer<Float>, rtmp: UnsafeMutablePointer<Float>
     var fresh = true                       // set on the main thread: the reader empties the ring before it plays again
     private var playing = false            // reader side
+    let clock = RingClock()                // v92: what the bus adds to this channel's way
     init() {
         wtmp = .allocate(capacity: FXChain.cap * 2); wtmp.initialize(repeating: 0, count: FXChain.cap * 2)
         rtmp = .allocate(capacity: FXChain.cap * 2); rtmp.initialize(repeating: 0, count: FXChain.cap * 2)
     }
     /// channel's audio thread: its output (first two channels) into the ring; the output itself becomes silence (the bus plays it)
-    func write(_ outData: UnsafeMutablePointer<AudioBufferList>) {
+    func write(_ outData: UnsafeMutablePointer<AudioBufferList>, _ t: UnsafePointer<AudioTimeStamp>, _ rate: Double) {
         let outs = UnsafeMutableAudioBufferListPointer(outData)
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
@@ -35,16 +36,18 @@ final class BusFeed {
             for i in 0..<(fr * n) { d[i] = 0 }
         }
         if ch == 1 { for i in 0..<frames { wtmp[i * 2 + 1] = wtmp[i * 2] } }
+        clock.wrote(ring.written, rate, t)
         ring.write(wtmp, frames: frames)
     }
     /// bus's audio thread: this channel's frames added into l and r
-    func add(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int) {
+    func add(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int, _ at: UnsafePointer<AudioTimeStamp>, _ rate: Double) {
         if fresh { ring.clear(); playing = false; fresh = false }
         let t = MasterRoute.take(fill: ring.fill, need: frames, playing: playing, most: 4 * frames + 1024)
         playing = t.playing
         var drop = t.drop
         while drop > 0 { let k = min(drop, FXChain.cap); ring.read(rtmp, frames: k); drop -= k }
         guard t.take > 0 else { return }
+        clock.sounds(Double(ring.taken), rate, at)
         let n = ring.read(rtmp, frames: min(t.take, FXChain.cap))
         for i in 0..<n { l[i] += rtmp[i * 2]; r[i] += rtmp[i * 2 + 1] }
     }
@@ -78,8 +81,8 @@ final class MasterBus {
     /// main thread, after every scan and every change of MASTER's rack: the bus on or off, and which channels feed it
     func sync() {
         let m = Mixer.shared
-        let want = !rack.fx.isEmpty && !Bench.on
-        let def = Mixer.defaultOutputUID()
+        let want = !rack.fx.isEmpty && (!Bench.on || !Bench.master.isEmpty)
+        let def = Bench.on ? Bench.master : Mixer.defaultOutputUID()
         if running && (!want || def != uid || abs(DevRate.rate(dev) - rack.rate) >= 0.5) { stop() }
         if want && !running && !def.isEmpty { start(def) }
         var feeds: [BusFeed] = []
@@ -100,7 +103,7 @@ final class MasterBus {
         Latency.give(d, Latency.shared.want); rack.dsp.watch.fresh = true
         let watch = rack.dsp.watch, hz = rack.rate
         var p: AudioDeviceIOProcID?
-        var st = AudioDeviceCreateIOProcIDWithBlock(&p, d, q) { [unowned self] _, _, _, outData, outTime in watch.begin(outTime, outData); self.render(outData); watch.end(hz) }
+        var st = AudioDeviceCreateIOProcIDWithBlock(&p, d, q) { [unowned self] _, _, _, outData, outTime in watch.begin(outTime, outData); self.render(outData, outTime, hz); watch.end(hz) }
         guard st == noErr, let pp = p else { rack.fxError = "MASTER bus: no IOProc (\(st))"; return }
         st = AudioDeviceStart(d, pp)
         guard st == noErr else { AudioDeviceDestroyIOProcID(d, pp); rack.fxError = "MASTER bus would not start (\(st))"; return }
@@ -113,7 +116,7 @@ final class MasterBus {
         proc = nil; dev = AudioObjectID(kAudioObjectUnknown); uid = ""; running = false
     }
     /// the bus's audio thread: the sum of the channels -> MASTER's rack -> the output. No allocation, no locks.
-    private func render(_ outData: UnsafeMutablePointer<AudioBufferList>) {
+    private func render(_ outData: UnsafeMutablePointer<AudioBufferList>, _ t: UnsafePointer<AudioTimeStamp>, _ rate: Double) {
         let outs = UnsafeMutableAudioBufferListPointer(outData)
         var frames = 0
         for b in outs { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
@@ -122,7 +125,7 @@ final class MasterBus {
         let c = rack.dsp.chain
         let l = c?.a0 ?? sumL, r = c?.a1 ?? sumR
         for i in 0..<frames { l[i] = 0; r[i] = 0 }
-        for f in list.feeds { f.add(l, r, frames: frames) }
+        for f in list.feeds { f.add(l, r, frames: frames, t, rate) }
         var o0 = l, o1 = r
         let place = rack.dsp.place
         var lim = false, hit = false, gain: UnsafePointer<Float>?

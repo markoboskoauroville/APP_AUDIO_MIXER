@@ -22,6 +22,7 @@ final class MicroResampler {
     let midCap: Int
     private var have = 0
     private var pos = 0.0
+    private(set) var used = 0.0                             // v92: input frames gone by since the last reset
     init(maxBlock: Int) {
         midCap = maxBlock + 64
         table = .allocate(capacity: (Self.rows + 2) * Self.taps)
@@ -46,7 +47,7 @@ final class MicroResampler {
     /// back to the start (silence in the history); the reader side only
     func reset() {
         for i in 0..<(midCap * 2) { mid[i] = 0 }
-        have = 16; pos = 8
+        have = 16; pos = 8; used = 0
     }
     /// `frames` output frames into `out`. `source(dst, n)` gives up to n new input frames (stereo) and returns how many it gave.
     /// Returns how many output frames could be made (fewer than `frames` only when the source ran dry).
@@ -74,7 +75,7 @@ final class MicroResampler {
             out[m * 2] = l; out[m * 2 + 1] = rr
             p += step; m += 1
         }
-        pos = p
+        used += p - pos; pos = p
         let drop = Int(pos) - 8
         if drop > 0 {
             let keep = have - drop
@@ -90,6 +91,7 @@ private func chainInput(_ conv: AudioConverterRef, _ packets: UnsafeMutablePoint
     guard let user = user else { packets.pointee = 0; return noErr }
     let c = Unmanaged<RateChain>.fromOpaque(user).takeUnretainedValue()
     let n = c.ring.read(c.inScratch, frames: min(Int(packets.pointee), RateChain.inScratchFrames))
+    if n == 0 { c.empty = true }
     packets.pointee = UInt32(n)
     data.pointee.mNumberBuffers = 1
     data.pointee.mBuffers.mNumberChannels = 2
@@ -107,6 +109,13 @@ final class RateChain {
     let inScratch: UnsafeMutablePointer<Float>
     private var conv: AudioConverterRef?
     private let micro: MicroResampler
+    private var from = 0                      // v92: the ring frame the filters started with
+    /// v92: asked while the ring is empty, chainInput answers "no more", and Apple's converter fills the block with the silence behind an end: the sound
+    /// goes on whole, but later by that much for good (568 to 576 frames at 48 to 96 kHz, tests/latency/chain). Counted here, not cured.
+    fileprivate var empty = false
+    private var padded = 0.0, ahead = 0.0     // ahead: the ring frames the converter holds to look ahead, measured once at the start: so much silence it adds
+    /// v92, reader's thread: which ring frame (since the ring was made) the next output frame is
+    var at: Double { Double(from) + (micro.used - Double(MicroResampler.latency)) * inRate / outRate - padded }
     init?(ring: FrameRing, inRate: Double, outRate: Double) {
         guard inRate > 0, outRate > 0 else { return nil }
         self.ring = ring; self.inRate = inRate; self.outRate = outRate
@@ -124,6 +133,13 @@ final class RateChain {
         AudioConverterSetProperty(cc, kAudioConverterSampleRateConverterQuality, 4, &ql)
         inScratch = .allocate(capacity: Self.inScratchFrames * 2); inScratch.initialize(repeating: 0, count: Self.inScratchFrames * 2)
         micro = MicroResampler(maxBlock: Self.maxBlock)
+        // nobody else has the ring yet: a block of silence is enough to see how far the converter looks ahead
+        let some = min(ring.cap, 4096), was = ring.taken, probe = 32
+        ring.write(inScratch, frames: some)
+        let few = UnsafeMutablePointer<Float>.allocate(capacity: probe * 2); defer { few.deallocate() }
+        let n = render(frames: probe, adj: 0, out: few)
+        ahead = Double(ring.taken - was) - (Double(n) + 9) * inRate / outRate      // 9: what the micro-resampler takes beyond its own frames
+        ring.clear(); reset()
     }
     deinit { if let c = conv { AudioConverterDispose(c) }; inScratch.deallocate() }
     /// the ring frames one output block of `frames` needs at this ratio (plus a little for the converter's own lead)
@@ -136,12 +152,13 @@ final class RateChain {
             var k = UInt32(n)
             var abl = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(n * 8), mData: UnsafeMutableRawPointer(dst)))
             let st = AudioConverterFillComplexBuffer(c, chainInput, me, &k, &abl, nil)
+            if self.empty { self.empty = false; self.padded = self.ahead }
             _ = st                                   // a dry input ends the call early: what k says is what was made
             return Int(k)
         }
     }
     /// after a dry run: the filters start clean (the output was faded to silence anyway)
-    func reset() { if let c = conv { AudioConverterReset(c) }; micro.reset() }
+    func reset() { if let c = conv { AudioConverterReset(c) }; micro.reset(); from = ring.taken; padded = 0; empty = false }
 }
 
 /// v52: the input side of RackResampler's converter. Out of data = the status 'dry!' (not end of stream), so the converter keeps its state.

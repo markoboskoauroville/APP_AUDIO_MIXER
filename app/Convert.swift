@@ -15,6 +15,18 @@ import Foundation
 import CoreAudio
 import AudioToolbox
 
+/// v92 (AAM-N3): what a ring between two audio callbacks adds, read and not computed, for how full it stands is another at every start. The writer
+/// notes when the ring's frame 0 would have sounded from its own device, the reader when a frame really sounds. Plain numbers, one writer each.
+final class RingClock {
+    private static let tick: Double = { var t = mach_timebase_info_data_t(); mach_timebase_info(&t); return Double(t.numer) / Double(t.denom) / 1e9 }()
+    private var zero = Double.nan, seconds = Double.nan
+    var late: Double? { let s = seconds; return s.isNaN ? nil : s }
+    /// writer's audio thread, before it writes: `at` = the ring frame the block starts with
+    @inline(__always) func wrote(_ at: Int, _ rate: Double, _ t: UnsafePointer<AudioTimeStamp>) { zero = Double(t.pointee.mHostTime) * Self.tick - Double(at) / rate }
+    /// reader's audio thread: the first frame of its block is ring frame `at`
+    @inline(__always) func sounds(_ at: Double, _ rate: Double, _ t: UnsafePointer<AudioTimeStamp>) { seconds = Double(t.pointee.mHostTime) * Self.tick - at / rate - zero }
+}
+
 final class RateBridge {
     static let scratchFrames = 16384           // the aggregate's block at the input rate (push); the output block limit is RateChain.maxBlock
     let ring: FrameRing
@@ -32,6 +44,9 @@ final class RateBridge {
     private(set) var dryCount = 0
     private(set) var adjNow = 0.0
     var overruns = 0
+    private let clock = RingClock()            // v92
+    /// v92: how much later the sound is heard than it would be from the device the app plays into, read from both devices' time stamps
+    var lateS: Double? { clock.late }
     var underruns: Int { dryCount }
     let ratioRefused = false                   // kept for the API: there is no ratio change on Apple's converter any more
     var adjPPM: Double { adjNow * 1e6 }
@@ -62,7 +77,7 @@ final class RateBridge {
 
     /// capture side (the aggregate's IOProc, input rate): the rack's result, stereo, from the buffers render wrote.
     /// The aggregate's own output is ALWAYS zeroed first (nothing goes back into the device the app plays into), whatever the block size.
-    func push(_ outData: UnsafeMutablePointer<AudioBufferList>) {
+    func push(_ outData: UnsafeMutablePointer<AudioBufferList>, _ t: UnsafePointer<AudioTimeStamp>) {
         let bl = UnsafeMutableAudioBufferListPointer(outData)
         var frames = 0
         for b in bl { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
@@ -80,10 +95,11 @@ final class RateBridge {
         }
         guard ok else { overruns += 1; return }        // a block bigger than the scratch is dropped and counted, never half written
         if ch == 1 { for i in 0..<frames { cap[i * 2 + 1] = cap[i * 2] } }
+        clock.wrote(ring.written, inRate, t)
         if ring.write(cap, frames: frames) < frames { overruns += 1 }
     }
     /// output side (the output device's own IOProc, output rate)
-    private func pull(_ outData: UnsafeMutablePointer<AudioBufferList>) {
+    private func pull(_ outData: UnsafeMutablePointer<AudioBufferList>, _ t: UnsafePointer<AudioTimeStamp>) {
         let bl = UnsafeMutableAudioBufferListPointer(outData)
         var frames = 0
         for b in bl { let n = max(1, Int(b.mNumberChannels)); frames = max(frames, Int(b.mDataByteSize) / (4 * n)) }
@@ -100,6 +116,7 @@ final class RateBridge {
             let adj = pi.update(fill: Double(ring.fill), target: Double(target), rate: inRate, dt: dt)
             adjNow = adj
             if gate.play(fill: ring.fill, need: chain.ringNeed(frames: frames, adj: adj), target: target) {
+                clock.sounds(chain.at, inRate, t)
                 got = chain.render(frames: frames, adj: adj, out: outScratch)
                 if got < frames { gate.ranDry(); chain.reset(); dryCount += 1 }
             }
@@ -118,7 +135,7 @@ final class RateBridge {
 
     func start() -> OSStatus {
         var p: AudioDeviceIOProcID?
-        var st = AudioDeviceCreateIOProcIDWithBlock(&p, outDev, q) { [unowned self] _, _, _, outData, _ in self.pull(outData) }
+        var st = AudioDeviceCreateIOProcIDWithBlock(&p, outDev, q) { [unowned self] _, _, _, outData, t in self.pull(outData, t) }
         guard st == noErr, let pp = p else { return st }
         proc = pp
         st = AudioDeviceStart(outDev, pp)

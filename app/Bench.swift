@@ -57,6 +57,10 @@ enum Bench {
     static var look: Set<pid_t> = []
     /// v71: POST /bench/live: the looked-at processes are really tapped, on real devices (tests/latency); the invented sine then stands still
     static var real = false
+    /// v92: POST /bench/live {master: uid}: the BlackHole that stands in for the Mac's output, so MASTER's bus really runs; "" = no bus, as ever
+    static var master = ""
+    /// v92: where a new strip of the bench plays from its very first block; until v91 it was built on the Mac's own output first, for a moment
+    static var out = ""
     static func strips() {
         let m = Mixer.shared, n = UserDefaults.standard.object(forKey: "benchStrips") as? Int ?? 9
         let names = ["Google Chrome", "djay Pro", "DaVinci Resolve", "Live", "Music", "Firefox", "Speech", "QuickTime Player", "OBS Studio", "TIDAL", "Claude", "Zoom"]
@@ -203,9 +207,10 @@ enum Bench {
             if let ms = b["stall_ms"] as? NSNumber { IOWatch.stall = ms.uint32Value * 1000; return ["ok": true] }
             let m = Mixer.shared
             if let u = b["readout"] as? String { Latency.shared.readFrom = u; Latency.shared.read(); return ["ok": true] }
+            if let u = b["master"] as? String, u.isEmpty || maySet(u) { master = u; MasterBus.shared.sync(); return ["ok": true, "bus": MasterBus.shared.running] }      // v92
             if let f = b["frames"] as? NSNumber { Latency.shared.trial = f.uint32Value }
             if let u = b["out"] as? String {
-                real = true; look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); m.scan()
+                real = true; out = u; look = Set((b["pids"] as? [NSNumber] ?? []).map { $0.int32Value }); m.scan()
                 for s in m.strips where s.outUID != u && !s.objects.isEmpty { m.setOut(s, uid: u) }
             }
             Latency.shared.apply()

@@ -49,6 +49,7 @@ extension Mixer {
     /// the device this strip plays to: its own when it has one and that is plugged in, else the Mac's default
     func outFor(_ s: Strip, _ def: String) -> String {
         if !s.outUID.isEmpty, outs.contains(where: { $0.uid == s.outUID }) { return s.outUID }
+        if Bench.on, !Bench.out.isEmpty { return Bench.out }
         return def
     }
     func refreshOuts() {

@@ -52,7 +52,7 @@ var frame = 0, owed = 0.0, maxGap = 0.0, lastHost = 0.0
 let sigma = r1 * 0.00025, period = Int(r1)
 var p1: AudioDeviceIOProcID?, p2: AudioDeviceIOProcID?
 let q1 = DispatchQueue(label: "one", qos: .userInteractive), q2 = DispatchQueue(label: "two", qos: .userInteractive)
-AudioDeviceCreateIOProcIDWithBlock(&p1, d1, q1) { _, inD, inT, outD, _ in
+AudioDeviceCreateIOProcIDWithBlock(&p1, d1, q1) { _, inD, inT, outD, outT in
     e1.hear(inD, inT, r1, level / 20)
     let b = outD.pointee.mBuffers, c = Int(b.mNumberChannels), n = Int(b.mDataByteSize) / 4 / c
     let o = b.mData!.assumingMemoryBound(to: Float.self)
@@ -66,7 +66,7 @@ AudioDeviceCreateIOProcIDWithBlock(&p1, d1, q1) { _, inD, inT, outD, _ in
     }
     frame += n
     var l = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(m * 8), mData: copy))
-    bridge.push(&l)                                  // push() zeroes what it is given: a copy, or output 1 falls silent
+    bridge.push(&l, outT)                                // push() zeroes what it is given: a copy, or output 1 falls silent
 }
 AudioDeviceCreateIOProcIDWithBlock(&p2, d2, q2) { _, inD, inT, _, _ in e2.hear(inD, inT, r2, level / 20) }
 let s2 = bridge.start(), s1 = AudioDeviceStart(d1, p1), s3 = AudioDeviceStart(d2, p2)

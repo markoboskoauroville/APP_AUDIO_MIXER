@@ -44,7 +44,7 @@ final class IOWatch {
 ///   the mixer's device: one block in and one out, and its safety offset on each side (21.3 ms each, only because a tap is in it)
 ///   the tap: 1072 samples and 1 ms from the moment the player hands its block over (CoreAudio reports no number for it)
 ///   less what the player's sound waits without the mixer too: its own block and the output's own safety offset
-/// The player's block cannot be read from outside: 512, the Mac's default, is taken. MASTER's bus, plug-ins and the converter are not in it.
+/// The player's block cannot be read from outside: 512, the Mac's default, is taken. MASTER's bus, plug-ins and the converter come on top (Latency.way, v92).
 enum Through {
     static let player = 512
     static func frames(block: Int, rate: Double, offsets: Int, device: Int) -> Int {
@@ -86,20 +86,53 @@ final class Latency: ObservableObject {
         let frames = Int(Latency.give(d, want)), rate = DevRate.rate(d)
         var now = Readout()
         if frames > 0, rate > 0 {
-            let n = Through.frames(block: frames, rate: rate, offsets: offsets(d, rate), device: Through.safety(d, kAudioObjectPropertyScopeOutput))
-            now = Readout(frames: frames, ms: Double(frames) * 1000 / rate, through: n, throughMs: Double(n) * 1000 / rate)
+            way = longest() ?? Way(app: "", strip: Double(Through.frames(block: frames, rate: rate, offsets: offsets(d, rate), device: Through.safety(d, kAudioObjectPropertyScopeOutput))) * 1000 / rate)
+            now = Readout(frames: frames, ms: Double(frames) * 1000 / rate, through: Int((way.ms * rate / 1000).rounded()), throughMs: way.ms)
         }
         if now != readout { readout = now }
     }
-    /// both safety offsets of the mixer's own device on this output: read from a strip that plays straight on it, else as last read, else as measured
-    private func offsets(_ d: AudioObjectID, _ rate: Double) -> Int {
-        let key = "\(d) \(rate)"
-        if let s = Mixer.shared.strips.first(where: { $0.aggID != kAudioObjectUnknown && $0.builtDirect && abs($0.rate - rate) < 0.5 && Mixer.device(uid: $0.builtOut) == d }) {
-            let n = Through.safety(s.aggID, kAudioObjectPropertyScopeInput) + Through.safety(s.aggID, kAudioObjectPropertyScopeOutput)
-            if n > 0 { known[key] = n; offsetsRead = true; return n }
+    /// v92 (AAM-N3): the way of one strip's sound, in ms, part by part
+    struct Way {
+        var app = "", strip = 0.0, plugins = 0.0, converter = 0.0, bus = 0.0, master = 0.0, read = true
+        var ms: Double { strip + plugins + converter + bus + master }
+        var json: [String: Any] {
+            func r(_ x: Double) -> Double { x.rounded(toPlaces: 2) }
+            return ["app": app, "strip_ms": r(strip), "strip_plugins_ms": r(plugins), "converter_ms": r(converter), "master_bus_ms": r(bus), "master_plugins_ms": r(master), "read": read]
         }
-        offsetsRead = known[key] != nil
-        return known[key] ?? Through.usual(rate, device: Through.safety(d, kAudioObjectPropertyScopeOutput))
+    }
+    private(set) var way = Way()
+    /// the longest way of the strips that sound; while none does, of those that stand ready; nil = none is built
+    private func longest() -> Way? {
+        let up = Mixer.shared.strips.filter { $0.aggID != kAudioObjectUnknown && $0.procID != nil && $0.rate > 0 }, on = up.filter { $0.sounding }
+        return (on.isEmpty ? up : on).map(way).max { $0.ms < $1.ms }
+    }
+    private func way(_ s: Strip) -> Way {
+        // on the device its tap is clocked by: the output, or with a converter the device the app plays into
+        let d = Mixer.device(uid: Rates.clock(direct: s.builtDirect, inUID: s.builtInUID, outUID: s.builtOut)), own = Through.safety(d, kAudioObjectPropertyScopeOutput)
+        let o = Through.safety(s.aggID, kAudioObjectPropertyScopeInput) + Through.safety(s.aggID, kAudioObjectPropertyScopeOutput)
+        if o > 0 { known["\(d) \(s.rate)"] = o }
+        offsetsRead = o > 0
+        var w = Way(app: s.name)
+        w.strip = Double(Through.frames(block: Int(DevRate.block(s.aggID)), rate: s.rate, offsets: o > 0 ? o : Through.usual(s.rate, device: own), device: own)) * 1000 / s.rate
+        w.plugins = Double(s.dsp.chain?.late ?? 0) * 1000 / s.rate        // also of plug-ins that sleep and of a rack that is out: the sound is held back as long
+        if let b = s.bridge { if let l = b.lateS { w.converter = steady(s.id, l * 1000) } else { w.read = false } }
+        let m = MasterBus.shared
+        if m.running, s.dsp.feed != nil {
+            if let l = s.feed.clock.late { w.bus = steady(s.id, l * 1000) } else { w.read = false }
+            w.master = Double(m.rack.dsp.chain?.late ?? 0) * 1000 / max(m.rack.rate, 1)
+        }
+        return w
+    }
+    /// what is read from running clocks moves by hundredths: the last number stays until it is 0.2 ms off
+    private var held: [String: Double] = [:]
+    private func steady(_ id: String, _ ms: Double) -> Double {
+        if let h = held[id], abs(h - ms) < 0.2 { return h }
+        held[id] = ms; return ms
+    }
+    /// no strip is built: both safety offsets of the mixer's own device on this output as last read, else as measured
+    private func offsets(_ d: AudioObjectID, _ rate: Double) -> Int {
+        let n = known["\(d) \(rate)"]; offsetsRead = n != nil
+        return n ?? Through.usual(rate, device: Through.safety(d, kAudioObjectPropertyScopeOutput))
     }
     private var known: [String: Int] = [:]
     private(set) var offsetsRead = false   // true: CoreAudio said them; false: no strip has played on this device yet
@@ -154,7 +187,7 @@ final class Latency: ObservableObject {
         if bus.running { rows.append(one("MASTER", bus.rack.dsp.watch, bus.rack.rate)) }
         read()
         return ["ok": true, "mode": mode.rawValue, "frames": Int(want), "shown": readout.text, "shown_frames": readout.frames, "shown_ms": readout.ms,
-                "through_frames": readout.through, "through_ms": readout.throughMs, "through_read": offsetsRead, "modes": Dictionary(uniqueKeysWithValues: LatencyMode.allCases.map { ($0.rawValue, Int($0.frames)) }),
+                "through_frames": readout.through, "through_ms": readout.throughMs, "through_read": offsetsRead, "parts": way.json, "modes": Dictionary(uniqueKeysWithValues: LatencyMode.allCases.map { ($0.rawValue, Int($0.frames)) }),
                 "dropouts": dropouts, "late": watches.reduce(0) { $0 + $1.late }, "busiest": (watches.map(\.busiest).max() ?? 0).rounded(toPlaces: 3),
                 "since_s": Date().timeIntervalSince(since).rounded(toPlaces: 1), "strips": rows]
     }
@@ -189,7 +222,7 @@ struct LatencySwitch: View {
             Text(l.readout.text).font(.system(size: 9, weight: .bold)).foregroundStyle(FXSlot.colour(RackFoot.orangeLook(solid: false).ink))
                 .monospacedDigit().padding(.leading, 3)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { l.place = $0 }
-                .help("Samples in the output's buffer / how much later the sound is heard through the mixer (plug-ins and MASTER's rack come on top)").accessibilityLabel("Buffer and latency").accessibilityValue(l.readout.text).accessibilityIdentifier("latency.readout")
+                .help("Samples in the output's buffer / how much later the sound is heard through the mixer (the longest way sounding now, with its plug-ins, MASTER's rack and the converter)").accessibilityLabel("Buffer and latency").accessibilityValue(l.readout.text).accessibilityIdentifier("latency.readout")
         }
     }
 }
