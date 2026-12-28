@@ -190,6 +190,9 @@ enum Bench {
             return ["ok": true]
         case "/bench/owner": return ["ok": true, "file": E16Owner.file]        // v75: the bench's own E16 owner file
         case "/bench/light": return ["ok": true, "file": E16Light.file]        // v78: and its own light file
+        case "/bench/level":                                       // v90: {db}: what the input's level line is fed, the bench has no microphone
+            InputLevel.shared.meter.feed(db: Float(num("db", -54)))
+            return ["ok": true]
         case "/bench/input":
             let u = b["uid"] as? String ?? ""; input = u.isEmpty ? nil : u; Inputs.shared.refresh(); Mixer.shared.applyRememberedRates()
             return ["ok": true, "input": Inputs.shared.def]

@@ -2,7 +2,7 @@
 // Marko, 15.12.2026: "give me also hairline VU meters same as we have in TTT which are just under the text. They are like
 // underlined text but they are actual VU meters ... Look at my TTT code ... copy the code and translate to Swift."
 // A port of TTT_MINI dictate/ui/MaRecordMeter.kt (MaScopeCanvas): a 3 pt line, the track in the tint at 18 %, the fill
-// coloured by level (green, orange above -12 dB, red above -3 dB), smoothed over about 70 ms, and a 2 pt peak hold that
+// coloured by level (orange, a lighter orange above -12 dB, red above -3 dB), smoothed over about 70 ms, and a 2 pt peak hold that
 // falls 0.6 dB every 60 ms. Floor -54 dB, as in TTT.
 //
 // The input meter listens to the Mac's default input with AVAudioEngine only while the window is shown. That needs the
@@ -19,11 +19,13 @@ enum HairlineScale {
         return max(floor, min(0, 20 * log10f(v)))
     }
     static func norm(_ db: Float) -> CGFloat { CGFloat(max(0, min(1, (db - floor) / (0 - floor)))) }
-    static func colour(_ db: Float) -> Color {
-        if db > -3 { return Color(red: 0x9B / 255, green: 0x3B / 255, blue: 0x33 / 255) }
-        if db > -12 { return Color(red: 0xF0 / 255, green: 0x88 / 255, blue: 0x3E / 255) }
-        return Color(red: 0x56 / 255, green: 0xD3 / 255, blue: 0x64 / 255)
+    /// v90 (AAM-G1, Marko 26.12.2026: "never use in my design these green buttons"): the normal level is the shared orange of "on"
+    static func rgb(_ db: Float) -> [Double] {
+        if db > -3 { return [Double(0x9B) / 255, Double(0x3B) / 255, Double(0x33) / 255] }
+        if db > -12 { return [Double(0xF0) / 255, Double(0x88) / 255, Double(0x3E) / 255] }
+        return OnOff.on
     }
+    static func colour(_ db: Float) -> Color { FXSlot.colour(rgb(db)) }
 }
 
 /// smoothing and peak hold, the same numbers as TTT; fed with dB, ticked by its own 60 ms clock

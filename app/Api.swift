@@ -143,6 +143,7 @@ final class Api {
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop), "menus": DrawnButtons.menus(Shell.shared.window)],   // v61
                 "latency": Latency.shared.drawn,                                                                   // v71
                 "latency_text": Latency.shared.drawnReadout,                                                       // v89
+                "hairline": [-20, -8, -1].map { HairlineScale.rgb($0) },                                           // v90: the level line's colours
                 "front": StripMenu.drawn(), "menu": Bench.menu, "menu_more": Bench.menuMore,                       // v64
                 "open_windows": NSApp.windows.filter { $0.isVisible }.map { $0.title },
                 "window": NSStringFromSize(w), "selected": Selection.shared.id ?? NSNull() as Any, "drawer": m.drawerOpen, "app": m.panelStrip?.name ?? "", "mixer_width": Double(m.drawerOpen ? Split.mixer(wish: SplitStore.shared.wish, window: w.width) : w.width), "wish": Double(SplitStore.shared.wish),
