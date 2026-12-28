@@ -70,6 +70,7 @@ extension Mixer {
                 let u = FXUnit(desc: desc, name: name, av: av)
                 if let st = state { u.au.fullState = st }
                 if let k = key { u.keyFrom = k.0; u.keyName = k.1 }
+                if save { self.firstIn(s) }
                 u.bypass = bypass; u.rackOff = s.rackOff; Self.setBypass(u); u.input.wet = u.input.want; u.open = open || save        // v50: a new plugin opens by itself
                 s.fx.append(u); self.prepare(s)
                 self.loadPresetNames(u)
@@ -87,6 +88,7 @@ extension Mixer {
         guard let i = s.fx.firstIndex(where: { $0 === u }) else { return }
         PluginWindows.shared.close(u)                            // v53: its window before everything else
         s.fx.remove(at: i)
+        firstIn(s)                                               // v88: an emptied rack is not out
         s.removed.append(Removed(unit: u, index: i))             // v50: kept whole for eight seconds, for Undo
         prepare(s)                                               // the sound goes past it first
         RackHost.shared.refresh()                                // its card leaves the window
@@ -103,6 +105,7 @@ extension Mixer {
     @discardableResult func undoRemove(_ s: Strip) -> Bool {
         guard let r = s.removed.popLast() else { return false }
         if r.unit.inited { AudioUnitReset(r.unit.unit, kAudioUnitScope_Global, 0) }      // no old echo left in it
+        firstIn(s)
         r.unit.rackOff = s.rackOff; Self.setBypass(r.unit)                               // v65: the rack may have been switched meanwhile
         s.fx = Put.back(r.unit, at: r.index, in: s.fx)
         prepare(s); saveRack(s); RackHost.shared.show(r.unit); RackHost.shared.refresh()
@@ -167,6 +170,9 @@ extension Mixer {
         UserDefaults.standard.set(ids.sorted(), forKey: "rackOff")
         for u in s.fx { u.rackOff = on; Self.setBypass(u) }
     }
+
+    /// v88 (AAM-I2), Marko 26.12.2026: "When first effect comes, it automatically is activated": a rack with no effect is never left out
+    func firstIn(_ s: Strip) { if s.fx.isEmpty && s.rackOff { setRackOff(s, false) } }
 
     /// v68: the ids of the strips whose rack stands after the fader, MASTER's too; kept in the settings file
     static var racksPost: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "rackPost") ?? []) }
@@ -308,17 +314,19 @@ struct RackView: View {
 /// v67 (Marko, 25.12.2026: "the whole chain disable enable disable button like in DaVinci Resolve in/out button for the whole chain at
 /// once"): the row under the slots, nearest the fader. v72 (26.12.2026, "In should look like this and should be centered, and pre should
 /// be in a dark orange", "arrow should be on the left side"): the arrow (the signal runs from the bottom up) at the left; In in the middle
-/// of the strip, a filled amber box with cream writing, as in his picture, while the chain is in (also on an empty rack), a white outline while it is out;
+/// of the strip, a filled amber box with cream writing, as in his picture, while the chain is in, a white outline while it is out, the empty
+/// orange outline while the rack holds no effect (v88);
 /// PRE / POST right of it in dark orange, filled when the rack has something to switch, an outline when empty.
 struct RackFoot: View {
     @ObservedObject var s: Strip
     struct Look { let lamp: [Double], works, solid: Bool, ground, ink: [Double] }      // the lamp's colour; filled or outline; what the word stands on and is written in
     private static func rgb(_ r: Int, _ g: Int, _ b: Int) -> [Double] { [Double(r) / 255, Double(g) / 255, Double(b) / 255] }
     private static let amber = rgb(0xA9, 0x84, 0x03), orange = rgb(0xD2, 0x69, 0x1E), cream = rgb(0xF3, 0xEE, 0xDB), white: [Double] = [1, 1, 1], dark: [Double] = [0.1, 0.1, 0.1]
-    /// an empty rack has nothing to switch (the menu entries are grey there too), but one emptied while out or POST can be brought back
+    /// v88: an empty rack has nothing to switch (the menu entry is grey too): the empty face, as Low / Mid / High not chosen
     static func inLook(_ s: Strip) -> Look {
-        let on = !s.rackOff, works = s.rackOff || !s.fx.isEmpty
-        return Look(lamp: on ? amber : white, works: works, solid: on, ground: on ? amber : dark, ink: on ? cream : white)
+        if s.fx.isEmpty { return orangeLook(solid: false, works: false) }
+        let on = !s.rackOff
+        return Look(lamp: on ? amber : white, works: true, solid: on, ground: on ? amber : dark, ink: on ? cream : white)
     }
     static func placeLook(_ s: Strip) -> Look {
         return orangeLook(solid: false)          // v80 (AAM-P2): always an outline, always takes a click; only the word changes

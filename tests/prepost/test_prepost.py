@@ -47,8 +47,8 @@ def main(d, shots):
         r = drawn(n); i, p, a = r.get('in') or {}, r.get('place') or {}, r.get('arrow') or {}
         check(button(n) is not None and button(n)['title'] == 'PRE' and fader(n) == 'pre', f'{n}: a button PRE is drawn, the chain is before the fader', button(n))
         check(bool(p) and a['x'] + a['w'] <= i['x'] and i['x'] + i['w'] <= p['x'] and p['y'] == i['y'] and p['x'] + p['w'] - a['x'] <= r['slots'][0]['w'], f'{n}: the arrow, In, PRE: one row, inside the strip', (i, p, a, r['slots'][0]))
-        for k, b, solid, works in (('In', i, True, False), ('PRE', p, False, True)):          # v72: In looks as his picture also on an empty rack; v80: PRE takes a click on an empty rack
-            check(b.get('works') is works and b.get('solid') is solid and ratio(b['ink'], b['ground']) >= (2.9 if k == 'In' else 4.5), f'{n}: empty rack: {k} is {"filled" if solid else "an outline"} and plainly readable', b)
+        for k, b, solid, works in (('In', i, False, False), ('PRE', p, False, True)):          # v88: In is an empty outline on an empty rack; v80: PRE takes a click on an empty rack
+            check(b.get('works') is works and b.get('solid') is solid and ratio(b['ink'], b['ground']) >= 4.5, f'{n}: empty rack: {k} is {"filled" if solid else "an outline"} and plainly readable', b)
         check([round(255 * v) for v in p.get('fill', [])] == ORANGE, f'{n}: PRE is dark orange', p.get('fill'))
     # v80 (AAM-P2): the button switches with an empty rack too, stays an outline, and its menu entry is live
     for n in (B, 'MASTER'):

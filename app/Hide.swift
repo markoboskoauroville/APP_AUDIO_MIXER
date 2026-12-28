@@ -117,7 +117,7 @@ enum StripMenu {
     }
     private static func rack(_ s: Strip) -> NSMenuItem {
         let i = KeyMenuItem(s.rackOff ? "Enable rack" : "Bypass rack", on: false) { Mixer.shared.setRackOff(s, !s.rackOff) }
-        i.isEnabled = s.rackOff || !s.fx.isEmpty
+        i.isEnabled = !s.fx.isEmpty
         return i
     }
     /// v68: the button PRE/POST; the entry names what it does

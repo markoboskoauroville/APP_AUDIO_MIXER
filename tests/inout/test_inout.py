@@ -10,6 +10,7 @@ A, B = 'Google Chrome', 'djay Pro'
 IDS = {A: 'bench.0', B: 'bench.1', 'MASTER': 'master'}
 OFF, ON = 'Bypass rack', 'Enable rack'
 AMBER, WHITE, TEXT = [0xA9, 0x84, 0x03], [255, 255, 255], [0xF3, 0xEE, 0xDB]      # v72 (AAM-B2): his picture of In
+ORANGE, DARK = [0xD2, 0x69, 0x1E], [26, 26, 26]                                    # v88 (AAM-I2): the empty face, as Low / Mid / High not chosen
 DRY = (60 - 20) / 60                   # the bench's sine has the peak 0.1 = -20 dB; the meter goes from -60 dB (0) to 0 dB (1)
 fails = []
 def check(ok, what, seen=''):
@@ -31,6 +32,15 @@ def slots(n): return [s['fill'] for s in call('/ui')['slots'] if s['app'] == n]
 def drawn(n): return next(r for r in call('/ui')['racks'] if r['app'] == n)
 def lamp(n): return [round(255 * v) for v in (drawn(n).get('in') or {}).get('fill', [])]
 def rgb(n, k): return [round(255 * v) for v in (drawn(n).get('in') or {}).get(k, [])]
+def empty(n, how):
+    """v88: a rack with no effect: In is an outline with the empty face, and has nothing to switch"""
+    time.sleep(0.4); i = drawn(n).get('in') or {}
+    check(not rack(n)['fx'] and i.get('solid') is False and i.get('works') is False and lamp(n) == ORANGE and rgb(n, 'ink') == ORANGE and rgb(n, 'ground') == DARK,
+          f'{n}, {how}: In is an empty outline', (off(n), i))
+def add(n, unit='AULowpass'):
+    call('/fx', {'app': 'master' if n == 'MASTER' else n, 'add': unit}); until(lambda: len(rack(n)['fx']) == 1); time.sleep(0.4)
+def clear(n):
+    while rack(n)['fx']: call('/fx', {'app': 'master' if n == 'MASTER' else n, 'index': 0, 'do': 'remove'}); time.sleep(0.2)
 def place(n):
     """In on the middle of its strip, the arrow left of it, PRE right of it, as the window has them"""
     s = next(s for s in call('/ui')['front'] if s['name'] == n); b = button(n); r = drawn(n)
@@ -52,7 +62,7 @@ def same(n, out, how):
     check(off(n) is out and lamp(n) == (WHITE if out else AMBER) and (drawn(n)['in']['solid'] is not out) and rgb(n, 'ink') == (WHITE if out else TEXT) and (ON if out else OFF) in m and (OFF if out else ON) not in m,
           f'{n}, {how}: chain {"out, a white outline" if out else "in, filled amber"}, the menu says {ON if out else OFF}', (off(n), lamp(n), drawn(n)['in'], m))
 
-def main(shots):
+def main(d, shots):
     call('/ui', {'drawer': False}); call('/bench/size', {'w': 900, 'h': 700}); time.sleep(1)
     for n in (A, B, 'MASTER'):
         b = button(n); check(len(b) == 1 and b[0]['title'] == 'In', f'{n}: one button In is drawn', b)
@@ -64,8 +74,11 @@ def main(shots):
         check(bool(i) and i['y'] > r['slots'][0]['y'], f'{n}: under the slots', (i, r['slots'][0]))
     check(not [b for b in buttons() if b['id'] == 'strip-plugin-add' or b['title'] in ('+ FX', 'Add a plug-in')], '+ FX is gone')
 
-    # an empty rack: the button is there and does nothing, as the menu entry
-    click(B); check(off(B) is False and lamp(B) == AMBER and OFF in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (off(B), menu(B)))
+    # v88 (AAM-I2), Marko 26.12.2026: "when there are no effects, should be empty ... without fill"
+    for n in (A, B, 'MASTER'): empty(n, 'at the start')
+    if shots: bench.shot(shots + '/empty.png')
+    click(B); check(off(B) is False and OFF in menu(B)[1], 'an empty rack: the click does nothing, the menu entry is grey', (off(B), menu(B)))
+    empty(B, 'after a click')
 
     # the empty slot still adds
     e = [b for b in buttons() if b['id'] == 'strip-empty-slot']; e.sort(key=lambda b: b['x'])
@@ -110,17 +123,24 @@ def main(shots):
                 if shots and how == 'a click' and out and n == 'MASTER': click(A); bench.shot(shots + '/out.png'); click(A)
     # out by one way, in by another
     click(A); menu(A, pick=ON); same(A, False, 'out by the click, in by the menu'); call('/rack', {'app': IDS[A], 'bypass': True}); time.sleep(0.3); click(A); same(A, False, 'out by the API, in by the click')
-    # emptied while out: the button brings it back in
-    click(A)
-    while rack(A)['fx']: call('/fx', {'app': A, 'index': 0, 'do': 'remove'}); time.sleep(0.2)
-    same(A, True, 'emptied while out'); click(A); same(A, False, 'then a click')
+    # v88: the last effect removed = empty again; the first one in = the rack is in by itself, also after out-then-emptied
+    for n in (A, 'MASTER'):
+        clear(n); empty(n, 'the last effect removed')
+        add(n); same(n, False, 'the first effect added')
+        click(n); same(n, True, 'out'); clear(n); empty(n, 'out, then emptied'); check(off(n) is False, f'{n}: an emptied rack is not out', off(n))
+        add(n); same(n, False, 'out, emptied, the first effect added')
+        click(n); call('/fx', {'app': 'master' if n == 'MASTER' else n, 'index': 0, 'do': 'remove'}); time.sleep(0.4); empty(n, 'out, the only effect removed')
+        call('/fx', {'app': 'master' if n == 'MASTER' else n, 'do': 'undo'}); until(lambda: len(rack(n)['fx']) == 1); time.sleep(0.4); same(n, False, 'and Undo brings it back')
+        clear(n); call('/rack', {'app': IDS[n], 'bypass': True}); empty(n, 'POST /rack out on an empty rack'); add(n); same(n, False, 'then the first effect added')
+    # a rack left out WITH effects stays out over a restart
+    click(A); same(A, True, 'out before the restart'); bench.stop(clean=False); bench.start(d); until(lambda: len(rack(A)['fx']) == 1); time.sleep(1); same(A, True, 'after the restart'); click(A); same(A, False, 'then a click')
 
 if __name__ == '__main__':
     d = tempfile.mkdtemp(); shots = sys.argv[2] if len(sys.argv) > 2 else None
     if shots: os.makedirs(shots, exist_ok=True)
     try:
         bench.prepare(sys.argv[1], d); subprocess.run(['defaults', 'write', bench.ID, 'benchStrips', '-int', '2'])
-        bench.start(d); time.sleep(1); main(shots)
+        bench.start(d); time.sleep(1); main(d, shots)
     except Exception as e: check(False, 'the test ran to its end', repr(e))
     finally: bench.stop(); shutil.rmtree(d, ignore_errors=True)
     print('GREEN' if not fails else f'RED: {len(fails)} failed'); sys.exit(1 if fails else 0)
