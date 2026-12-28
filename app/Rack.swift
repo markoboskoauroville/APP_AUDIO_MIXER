@@ -33,6 +33,7 @@ final class FXUnit: ObservableObject, Identifiable {
     @Published var preset = ""                    // the snapshot last saved or recalled in this plugin (v9)
     @Published var presetNames: [String] = []
     @Published var open = false                   // v50: its interface is shown under its stripe; remembered with the rack
+    var byRoute = false                            // v94: its window was asked for by a route of the API: it does not take the front
     @Published var floating = false               // v53: its interface is in a window of its own (not remembered)
     @Published var changed = false                // v50: the settings are no longer those of `preset` (Snapshots.swift, watch)
     @Published var note = ""                      // a short word in the stripe ("Snapshot 3 taken")
@@ -63,7 +64,7 @@ extension Mixer {
     }
 
     func addEffect(_ s: Strip, _ c: AVAudioUnitComponent, state: [String: Any]? = nil, bypass: Bool = false, open: Bool = false, preset: String = "", trusted: Bool = false, key: (String, String)? = nil, save: Bool = true, window: Bool = false, then: (() -> Void)? = nil) {
-        let desc = c.audioComponentDescription, name = c.name
+        let desc = c.audioComponentDescription, name = c.name, route = Front.route
         AVAudioUnit.instantiate(with: desc, options: []) { av, _ in
             DispatchQueue.main.async {
                 guard let av = av else { s.fxError = "effect would not load: " + name; then?(); return }
@@ -77,8 +78,10 @@ extension Mixer {
                 if !preset.isEmpty, u.presetNames.contains(preset) { u.preset = preset; self.watch(u, after: 0.5, trusted: trusted) }
                 if save {
                     self.saveRack(s)
-                    if window { PluginWindows.shared.open(s, u) }           // v53: added from a slot: its window
-                    else if self.drawerOpen { self.openEffect(s, u) }       // at the end of the chain, and brought into view
+                    Front.during(route) {
+                        if window { PluginWindows.shared.open(s, u) }           // v53: added from a slot: its window
+                        else if self.drawerOpen { self.openEffect(s, u) }       // at the end of the chain, and brought into view
+                    }
                 }
                 then?()
             }
@@ -188,6 +191,7 @@ extension Mixer {
     /// the first rate they all take (RackRate.candidates) and the chain converts in and out. Until v51 a plugin that refused the
     /// channel's rate (Waves at 16 kHz on Bluetooth: -10868) was left out with an exclamation mark that never went away.
     func prepare(_ s: Strip) {
+        defer { ParamWatch.shared.sync() }                       // v101: map mode listens to the plug-ins that are there
         func swap(_ c: FXChain?) { if let o = s.dsp.chain { Self.graveyard.append(o) }; s.dsp.chain = c }
         func says(_ t: String) { if s.fxError != t { s.fxError = t } }
         guard !s.fx.isEmpty else { swap(nil); says(""); s.rackRate = 0; return }
@@ -265,12 +269,20 @@ extension Mixer {
 enum RackSizes {
     static var at: [String: [String: CGRect]] = [:]              // strip id -> part -> its frame in the strip
     private static func foot(_ l: RackFoot.Look, _ on: Bool) -> [String: Any] { ["on": on, "fill": l.lamp, "ink": l.ink, "ground": l.ground, "solid": l.solid, "works": l.works] }
+    /// v107: where a header control's label, value and MIDI number are drawn, all in the control's own space
+    static func header(_ id: String) -> [String: [Double]] {
+        (at[id] ?? [:]).mapValues { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
+    }
     /// the slots from the fader up, with the heights of the strip, its fader and its meter
     static func json(_ s: Strip) -> [String: Any] {
         let a = at[s.id] ?? [:]
         func h(_ k: String) -> Double { Double(a[k]?.height ?? 0) }
         let slots = a.filter { $0.key.hasPrefix("slot.") }.sorted { $0.value.minY > $1.value.minY }.map { k, r -> [String: Any] in
-            ["empty": k == "slot.empty", "name": s.fx.first { "slot." + $0.id.uuidString == k }?.short ?? "", "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)]
+            let n = s.fx.firstIndex { "slot." + $0.id.uuidString == k }, u = n.map { s.fx[$0] }      // SB1: where its name and its MIDI number are drawn
+            func box(_ k: String) -> [Double] { a[k].map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] } ?? [] }
+            return ["empty": k == "slot.empty", "name": u?.short ?? "", "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height),
+                    "name_box": u.map { box("name." + $0.id.uuidString) } ?? [], "name_ideal": Double(u.map { FXSlot.nameWidth($0.short) } ?? 0),
+                    "number_box": n.map { box("number" + MidiMap.fx + String($0)) } ?? []]
         }
         func part(_ k: String, _ more: [String: Any]) -> [String: Any] {            // v67: the row under the slots; empty = not drawn
             guard let r = a[k] else { return [:] }
@@ -300,7 +312,8 @@ struct RackView: View {
     var body: some View {
         VStack(spacing: 2) {
             EmptySlot(s: s).noted(s.id, "slot.empty")
-            ForEach(s.fx.reversed()) { u in FXSlot(s: s, u: u, tint: tint).noted(s.id, "slot." + u.id.uuidString) }
+            ForEach(s.fx.reversed()) { u in FXSlot(s: s, u: u, tint: tint).noted(s.id, "slot." + u.id.uuidString)
+                .mappable(s.id + MidiMap.fx + String(s.fx.firstIndex { $0 === u } ?? 0)) }          // v97
             if let r = s.removed.last {
                 Button { Mixer.shared.undoRemove(s) } label: {
                     HStack(spacing: 3) { Image(systemName: "arrow.uturn.backward"); Text("UNDO") }.font(.system(size: 9, weight: .bold)).foregroundStyle(K.accent)
@@ -352,7 +365,9 @@ struct RackFoot: View {
                 .help("The signal runs from the bottom up").accessibilityLabel("The signal runs from the bottom up")
                 .frame(maxWidth: .infinity, alignment: .leading)
             button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "The whole rack is out. Click: in, with the plug-ins that were on. A click on one plug-in: in with that one alone" : "The whole rack is in. Click: out, every plug-in keeps its own bypass", s.rackOff ? "out" : "in") { if i.works { Mixer.shared.setRackOff(s, !s.rackOff) } }
+                .mappable(s.id + MidiMap.rack)          // v97
             button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { Mixer.shared.setRackPost(s, !s.rackPost) }
+                .mappable(s.id + MidiMap.place)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.frame(height: Split.slot).padding(.horizontal, 6)
     }
@@ -403,21 +418,32 @@ struct FXSlot: View {
     @ObservedObject var s: Strip
     @ObservedObject var u: FXUnit
     let tint: Color
+    @ObservedObject var mm = MidiMap.shared
     var body: some View {
         let p = FXSlot.paint(s, u), ink = FXSlot.colour(p.ink)
+        // v106: in map mode a mapped slot's number stands at its left; the name stands after it (window and x take no click there)
+        let number = mm.mode ? s.fx.firstIndex { $0 === u }.flatMap { mm.map[s.id + MidiMap.fx + String($0)] } : nil
         HStack(spacing: 0) {
-            end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
-                help: "\(u.floating ? "Close" : "Open") \(u.short) window") { PluginWindows.shared.toggle(s, u) }
+            if let number {
+                Color.clear.frame(width: FXSlot.numberWidth(number.text) + 2)
+            } else {
+                end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
+                    help: "\(u.floating ? "Close" : "Open") \(u.short) window") { PluginWindows.shared.toggle(s, u) }
+            }
             // v50 (Marko, 15.12.2026: "When I click on it, it should go grey and bypass the plugin.")
             HStack(spacing: 2) {
                 if !u.keyFrom.isEmpty { Image(systemName: "arrow.down.right").font(.system(size: 7, weight: .black)).foregroundStyle(ink) }      // v56: a sidechain source is set
-                Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+                Text(u.short).font(.system(size: 9, weight: .semibold)).foregroundStyle(ink).lineLimit(1).noted(s.id, "name." + u.id.uuidString)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(ChipMouse(s: s, u: u, name: u.short, off: u.silent, from: u.keyFrom.isEmpty ? "" : u.keyName))
-            end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
+            if number == nil { end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) } }
+            else { Color.clear.frame(width: 2) }
         }
         .slotFrame(FXSlot.colour(p.fill), edge: FXSlot.colour(p.edge))
     }
+    /// the width of the number Mappable draws over a slot: 11 pt bold, 4 pt each side
+    static func numberWidth(_ t: String) -> CGFloat { ((t as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)]).width + 8).rounded(.up) }
+    static func nameWidth(_ t: String) -> CGFloat { (t as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 9, weight: .semibold)]).width }
     /// v54: the colours a slot is painted with (the view and GET /ui take them from here). The fill is solid, so what the
     /// writing stands on is known.
     struct Paint { let fill, ink, edge, windowFill, windowInk: [Double] }

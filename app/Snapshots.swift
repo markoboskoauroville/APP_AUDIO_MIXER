@@ -29,6 +29,11 @@ extension Mixer {
         rackStrips.flatMap { $0.fx }.filter { $0 === u || ($0.desc.componentType == u.desc.componentType && $0.desc.componentSubType == u.desc.componentSubType && $0.desc.componentManufacturer == u.desc.componentManufacturer) }
     }
     private func listChanged(_ u: FXUnit) { for x in kin(u) { loadPresetNames(x) }; loadPresetNames(u) }
+    /// "<strip id>.fx.<n>.snapshot" of this plug-in
+    func snapshotControl(_ u: FXUnit) -> String {
+        for s in rackStrips { if let n = s.fx.firstIndex(where: { $0 === u }) { return s.id + MidiMap.fx + String(n) + MidiMap.snapshot } }
+        return ""
+    }
     private func keepRack(_ u: FXUnit) { if let s = rackStrips.first(where: { $0.fx.contains { $0 === u } }) { saveRack(s) } }
 
     private func write(_ u: FXUnit, _ name: String) -> Bool {
@@ -96,6 +101,7 @@ extension Mixer {
                 do { try FileManager.default.moveItem(at: t, to: b) } catch { try? FileManager.default.moveItem(at: t, to: a); throw error }
             } catch { return "Could not rename" }
             for x in kin(u) where x.preset == old { x.preset = n; keepRack(x) }
+            for x in kin(u) { let c = snapshotControl(x); MidiMap.shared.renamed(c + "." + old, c + "." + n) }
             u.undo = nil; listChanged(u); return nil
         }
     }
@@ -138,10 +144,13 @@ extension FXUnit {
 struct SnapControls: View {
     @ObservedObject var u: FXUnit
     @State private var open = false
+    let at: String                                      // v100: the camera's MIDI control; worked out again when the card is, so a moved plug-in takes the right one
+    init(u: FXUnit) { self.u = u; at = Mixer.shared.snapshotControl(u) }
     var body: some View {
         HStack(spacing: 4) {
             StripeIcon(symbol: u.note.isEmpty || u.noteBad ? "camera.fill" : "checkmark", tint: K.accent, size: 13, wide: 28, help: "Take a snapshot of the present settings") { Mixer.shared.takeSnapshot(u) }
                 .accessibilityIdentifier("snapshot-take")
+                .mappable(at, tag: "midi-snap.")
             Button { Mixer.shared.loadPresetNames(u); open.toggle() } label: {
                 HStack(spacing: 6) {
                     Text(u.note.isEmpty ? (u.preset.isEmpty ? "Snapshots" : u.preset) : u.note).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
@@ -155,13 +164,14 @@ struct SnapControls: View {
             }.buttonStyle(.plain).pressHover()
                 .help(u.changed ? "\(u.preset), changed since. Open the list of snapshots." : "The snapshots of \(u.short): recall, rename, update, delete")
                 .accessibilityIdentifier("snapshot-list")
-                .popover(isPresented: $open, arrowEdge: .bottom) { SnapList(u: u) { open = false } }
+                .popover(isPresented: $open, arrowEdge: .bottom) { SnapList(u: u, at: at) { open = false } }
         }
     }
 }
 
 struct SnapList: View {
     @ObservedObject var u: FXUnit
+    let at: String
     let close: () -> Void
     @State private var editing: String?
     @State private var text = ""
@@ -200,6 +210,7 @@ struct SnapList: View {
                         Spacer(minLength: 0)
                     }.padding(.leading, 4).frame(height: 28).contentShape(Rectangle())
                 }.buttonStyle(.plain).pressHover().help("Recall \(n)")
+                    .mappable(at + "." + n, tag: "midi-snap.")
                 StripeIcon(symbol: "pencil", help: "Rename \(n)") { text = n; wrong = ""; editing = n; DispatchQueue.main.async { typing = true } }
                 StripeIcon(symbol: "arrow.triangle.2.circlepath", help: "Put the present settings into \(n)") { m.updatePreset(u, n) }
                 StripeIcon(symbol: "trash", help: "Delete \(n)") { m.deletePreset(u, n) }

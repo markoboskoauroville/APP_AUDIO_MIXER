@@ -10,6 +10,9 @@ final class BenchWindow: NSWindow { override var isKeyWindow: Bool { true }; ove
 
 enum Bench {
     static let on = CommandLine.arguments.contains("--bench")
+    /// v94: POST /bench/forward {on}: the windows take the installed app's own way to the screen (tests/front), or the bench could never show who takes the front
+    static var forward = false
+    static var apart: Bool { on && !forward }
     /// v62: how long the stand-in for the microphone engine blocks its caller (AVAudioEngine did it inside the hang of 25.12.2026)
     static let earOpens = 0.1, earCloses = 0.04
     /// v71: the bench never reads or writes the mixer's own preferences, also when a test runs it under the mixer's own id (the only one macOS
@@ -28,7 +31,7 @@ enum Bench {
     static func launch() {
         NSApp.setActivationPolicy(.accessory); ownE16()
         UpdateLine.shared.start(); Updater.onNewer = { _, _, _ in }       // v74: a look for an update is real, but the bench installs nothing
-        Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); Api.shared.start(8870); Shell.shared.start()
+        Selection.shared.install(); StripMenu.install(); Mixer.shared.start(); MidiMap.shared.start(); Api.shared.start(8870); Shell.shared.start()
     }
     static func window(_ w: NSWindow) {
         if UserDefaults.standard.bool(forKey: "drawerOpen") { Mixer.shared.drawerOpen = true }
@@ -51,7 +54,7 @@ enum Bench {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         E16Owner.file = dir + "/e16-owner.json"; E16Owner.quiet = true
         E16Light.file = dir + "/e16-light.json"; E16Light.shared.load()
-        E16Hub.shared.start(app: APP_NAME)
+        E16Hub.shared.start(app: APP_NAME); E16Link.shared.start()              // v105: who holds it is followed, the device is never opened (E16Link.connect)
     }
     /// v63: the pids a test wants scanned (POST /bench/look {pids}); they become strips, never tapped (build() holds back)
     static var look: Set<pid_t> = []
@@ -145,8 +148,8 @@ enum Bench {
         } else if let k = m.items.firstIndex(where: { $0.title == t && !$0.isSeparatorItem }) { m.performActionForItem(at: k) }
         return true
     }
-    private static func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ n: Int) {
-        if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: t == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+    private static func event(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ n: Int, _ f: NSEvent.ModifierFlags = []) {
+        if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: t == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
     }
     /// x, y from the top left of the window's content; win "pop" = the popover on the screen, v82: "plugin" = the plugin window that is open
     static func route(_ path: String, _ b: [String: Any]) -> [String: Any] {
@@ -166,7 +169,8 @@ enum Bench {
             let n = b["name"] as? String ?? ""
             return ["ok": DrawnButtons.of(w, press: n).contains { $0["id"] as? String == n || $0["title"] as? String == n }]
         case "/bench/click":
-            for k in 1...max(1, Int(num("count", 1))) { event(.leftMouseDown, p, w, k); event(.leftMouseUp, p, w, k) }
+            let f: NSEvent.ModifierFlags = b["cmd"] as? Bool == true ? .command : b["shift"] as? Bool == true ? .shift : []        // v98
+            for k in 1...max(1, Int(num("count", 1))) { event(.leftMouseDown, p, w, k, f); event(.leftMouseUp, p, w, k, f) }
             return ["ok": true, "view": cv.hitTest(cv.superview?.convert(p, from: nil) ?? p).map { String(describing: type(of: $0)) } ?? ""]
         case "/bench/menu":                                        // the right-click menu of the chip at x, y: its titles; pick = choose one
             guard let v = cv.hitTest(cv.superview?.convert(p, from: nil) ?? p) as? ChipMouseView, let mn = v.makeMenu() else { return ["ok": false] }
@@ -192,6 +196,7 @@ enum Bench {
         case "/bench/rivals":                                      // v75: {names: programs of the test itself, aamrival...}: the only "other processing" the bench knows
             rivals = (b["names"] as? [String] ?? []).filter { $0.hasPrefix("aamrival") }.map { Rival(id: "daemon." + $0, name: $0, detail: "a test's own program", kind: .daemon($0)) }
             return ["ok": true]
+        case "/bench/forward": forward = b["on"] as? Bool ?? false; return ["ok": true, "on": forward]        // v94
         case "/bench/owner": return ["ok": true, "file": E16Owner.file]        // v75: the bench's own E16 owner file
         case "/bench/light": return ["ok": true, "file": E16Light.file]        // v78: and its own light file
         case "/bench/level":                                       // v90: {db}: what the input's level line is fed, the bench has no microphone

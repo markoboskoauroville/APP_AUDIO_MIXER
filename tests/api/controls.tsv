@@ -4,7 +4,7 @@ App.swift	mute	Button { m.set(s, mute: !s.mute) } label: {
 App.swift	reset	Button { m.resetAll() } label: {
 App.swift	duck-depth	Stepper(value: Binding(get: { m.duckDepth }, set: { m.setDuckDepth($0) }), in: -60 ... -3, step: 3) {
 App.swift	proc-window	Button("Close other audio processing…") { ProcessingWindow.shared.show() }.controlSize(.small).help("Lists the other apps and helpers that process sound; tick the ones to close")
-App.swift	duck-test	Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
+App.swift	duck-test	Button(midi.mode ? "Test duck: map it" + (midi.map[MidiMap.duck].map { " (\($0.text))" } ?? "") : "Test duck") { if midi.mode { midi.select(MidiMap.duck) } else { m.testDuck() } }
 App.swift	drawer	HeadIcon(symbol: "sidebar.right", tint: m.drawerOpen ? K.accent : .white,
 App.swift	update	GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) }; Divider(); actions; Divider(); RateHelper() }.pressHover()
 App.swift	select	.background(Color.black.opacity(0.001).onTapGesture { Selection.shared.clear() })   // v47: a click on empty space clears
@@ -136,3 +136,15 @@ ThickBar.swift	split-fit	if e.clickCount == 2 { start = nil; SplitStore.shared.f
 ThickBar.swift	split	override func mouseDragged(with e: NSEvent) {
 ThickBar.swift	split	override func mouseUp(with e: NSEvent) {
 ApiWindow.swift	-check	if w.styleMask.contains(.fullScreen) { return fail("the window is in full screen", 409) }
+Midi.swift	midi-mode	Button { mm.setMode(!mm.mode) } label: {
+Midi.swift	midi-select	Button { mm.select(id) } label: {
+MidiList.swift	midi-unmap	Button { mm.removeRows() } label: {
+Relative.swift	midi-kind	Button { mm.choose(kind: k, ids) } label: {
+Takeover.swift	midi-takeover	Button { mm.choose(takeover: t) } label: {
+MidiList.swift	midi-rows	Button { mm.clicked(id, NSApp.currentEvent?.modifierFlags ?? []) } label: {
+MidiList.swift	midi-sort	Button { mm.sort(by: c) } label: {
+Hide.swift	midi-invert	if !faders.isEmpty { menu.addItem(KeyMenuItem("Invert Range", on: false) { mm.endTyping(); faders.forEach(mm.invert) }) }
+Hide.swift	midi-unmap	menu.addItem(KeyMenuItem("Delete Mapping", on: false) { mm.endTyping(); mm.unmap(ids) })
+MidiList.swift	midi-range	override func mouseDown(with e: NSEvent) { window?.makeFirstResponder(self); currentEditor()?.selectAll(nil) }
+MidiList.swift	midi-range	case #selector(NSResponder.insertNewline(_:)): c.window?.makeFirstResponder(nil)
+MidiList.swift	midi-range	case #selector(NSResponder.cancelOperation(_:)): textView.string = parent.scale.text(parent.value); (c as? NSTextField)?.stringValue = parent.scale.text(parent.value); c.window?.makeFirstResponder(nil)

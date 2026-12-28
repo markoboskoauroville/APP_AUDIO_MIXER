@@ -242,6 +242,8 @@ final class Mixer: ObservableObject {
         duckUntil = Date().addingTimeInterval(seconds); apply()
     }
     func unduck() { duckDb = 0; apply() }
+    /// the gear's Test duck and its MIDI button: on for 5 seconds, or off
+    func testDuck() { if duckDb < 0 { unduck() } else { duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }
     func find(_ q: String) -> Strip? {
         let l = q.lowercased()
         return strips.first { $0.id.lowercased() == l || $0.name.lowercased() == l } ?? strips.first { $0.name.lowercased().contains(l) }

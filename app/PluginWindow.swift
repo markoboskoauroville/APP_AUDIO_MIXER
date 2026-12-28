@@ -101,7 +101,7 @@ final class PluginWindows: NSObject, NSWindowDelegate {
     func toggle(_ s: Strip, _ u: FXUnit) { if u.floating { close(u) } else { open(s, u) } }
     func open(_ s: Strip, _ u: FXUnit) {
         if let w = wins[u.id] { front(w.window); return }
-        u.floating = true
+        u.floating = true; u.byRoute = Front.route          // v94: the interface may arrive later
         RackHost.shared.cards[u.id]?.away(true)
         RackHost.shared.refresh()
         if u.vc == nil { Mixer.shared.loadView(u) } else { build(s, u) }
@@ -144,8 +144,8 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         x.step = CGFloat(wins.count - 1) * 26
         place(x)
         w.level = level
-        if Bench.on { w.ignoresMouseEvents = true; w.orderBack(nil); return }      // the bench never comes forward
-        front(w)
+        if Bench.apart { w.ignoresMouseEvents = true; w.orderBack(nil); return }      // the bench never comes forward
+        front(w, route: u.byRoute)
     }
     /// the window as large as the interface, and no larger than the screen (then it scrolls); its upper left corner stays
     private func fit(_ x: Win) {
@@ -187,11 +187,9 @@ final class PluginWindows: NSObject, NSWindowDelegate {
     private func covers(_ w: NSWindow) -> Bool {
         (Shell.shared.window.map { Beside.overlap($0.frame, w.frame) } ?? false) || others(w).contains { Beside.overlap($0, w.frame) }
     }
-    private func front(_ w: NSWindow) {
-        guard !Bench.on else { return }
-        if w.isMiniaturized { w.deminiaturize(nil) }
-        w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    private func front(_ w: NSWindow, route: Bool = Front.route) {
+        guard !Bench.apart else { return }
+        Front.show(w, route: route)
     }
     /// with TOP on, the plugin windows are one step above the mixer, so a click on the mixer never buries them
     private var level: NSWindow.Level { Shell.shared.onTop ? NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1) : .normal }

@@ -26,7 +26,7 @@ extension Mixer {
 
 /// an invisible view under a part of the window: says what the pointer is on, and where it is drawn
 struct Mark: NSViewRepresentable {
-    enum Part { case mixer, strip, name }
+    enum Part { case mixer, strip, name, row }        // v99: a row of the MIDI list, with a menu of its own
     let part: Part
     var id = "", name = "", hidden = false
     var colour: (() -> Void)? = nil
@@ -72,6 +72,12 @@ enum StripMenu {
         guard marks.contains(where: { $0.part == .mixer }), !views(RightClickView.self, in: w).contains(where: { has($0, p) }) else { return nil }
         let m = Mixer.shared, menu = NSMenu()
         menu.autoenablesItems = false
+        if let id = marks.first(where: { $0.part == .row })?.id {          // v99: on a chosen row the entries take all chosen ones
+            let mm = MidiMap.shared, ids = mm.rows.contains(id) ? mm.rows : [id], faders = ids.filter { mm.scale($0) != nil }
+            if !faders.isEmpty { menu.addItem(KeyMenuItem("Invert Range", on: false) { mm.endTyping(); faders.forEach(mm.invert) }) }
+            menu.addItem(KeyMenuItem("Delete Mapping", on: false) { mm.endTyping(); mm.unmap(ids) })
+            return menu
+        }
         if let k = marks.first(where: { $0.part == .strip }) {
             let own = k.id == Master.id ? master() : m.strips.first { $0.id == k.id }.map(strip) ?? []
             // the picker belongs to the name; it opens from anywhere on the strip

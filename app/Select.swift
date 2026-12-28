@@ -13,7 +13,7 @@ final class Selection: ObservableObject {
     private var monitor: Any?
     private var wheelRest: CGFloat = 0
 
-    func toggle(_ x: String) { id = x }
+    func toggle(_ x: String) { if !MidiMap.shared.mode { id = x } }      // v95: in map mode a click chooses what is mapped
     func clear() { id = nil }
 
     func install() {

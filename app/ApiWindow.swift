@@ -171,7 +171,7 @@ extension Shell {
         if on { if !w.isMiniaturized { w.miniaturize(nil) }; return }
         guard w.isMiniaturized else { return }
         w.deminiaturize(nil)
-        if Bench.on { w.orderBack(nil) }
+        if Bench.apart { w.orderBack(nil) }
     }
 }
 

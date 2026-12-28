@@ -125,8 +125,8 @@ final class ProcessingWindow {
     }
     /// v75: the bench never comes forward (it activated itself here, and took the front window from him)
     private func front(_ w: NSWindow) {
-        if Bench.on { w.orderBack(nil); return }
-        w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        if Bench.apart { w.orderBack(nil); return }
+        Front.show(w)
     }
     func close() { window?.orderOut(nil) }
 }

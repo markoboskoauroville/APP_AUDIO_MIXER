@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 93
+let VERSION = 109
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -118,8 +118,9 @@ struct Fader: View {
     let scale: FaderScale
     /// v26: when given, the cap watches this value on its own (only the cap redraws while it moves)
     let live: Live?
+    var noteAs: String? = nil        // v109: the strip whose scale marks are noted, for GET /ui fader_boxes
     /// explicit: the private @State would make the memberwise init file-private, and E16.swift uses this fader too
-    init(db: Binding<Float>, tint: Color, scale: FaderScale = .db, live: Live? = nil) { _db = db; self.tint = tint; self.scale = scale; self.live = live }
+    init(db: Binding<Float>, tint: Color, scale: FaderScale = .db, live: Live? = nil, noteAs: String? = nil) { _db = db; self.tint = tint; self.scale = scale; self.live = live; self.noteAs = noteAs }
     /// v33: a console taper, wider near 0 dB: (dB, travel) corners, straight between them. -60 is "-inf" (silence), +12 the top.
     static let taper: [(Float, CGFloat)] = [(-60, 0), (-40, 0.16), (-24, 0.34), (-12, 0.52), (-6, 0.64), (0, 0.76), (6, 0.88), (12, 1)]
     static func pos(_ db: Float) -> CGFloat {
@@ -155,7 +156,8 @@ struct Fader: View {
                             Text(t).font(K.val(on ? 13 : (strong ? 11 : 10))).foregroundStyle(on ? Color.white : (strong ? K.accent : K.dim)).fixedSize()
                                 .shadow(color: on ? tint.opacity(0.95) : .clear, radius: on ? 5 : 0)
                         }
-                    }.offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - (on ? 6 : 5))
+                    }.background { if let n = noteAs { Color.clear.noted(n, "mark.\(Int(m))") } }
+                    .offset(x: 35, y: 17 + h * (1 - sc.pos(m)) - (on ? 6 : 5))
                     .animation(.easeOut(duration: on ? 0.05 : 0.35), value: on)
                 }
                 if let live {
@@ -223,7 +225,7 @@ struct StripView: View {
             RackView(s: s, tint: tint)
             HStack(spacing: 5) {
                 MeterPair(lv: s.levels).noted(s.id, "meter").padding(.vertical, 17)
-                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live).frame(width: 66).noted(s.id, "fader")
+                Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live, noteAs: s.id).frame(width: 66).noted(s.id, "fader").mappable(s.id)
             }.frame(maxHeight: .infinity)
             Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(0.5).foregroundStyle(K.accent)
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
@@ -238,6 +240,7 @@ struct StripView: View {
                 .background(Mark(part: .name, id: s.id, colour: { picking = true }))
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: s.id, name: s.name) }
                 .help(s.problem.isEmpty ? (s.mute ? "\(s.name): off. Click to switch the channel on. Right-click: its menu." : "\(s.name): click to switch the channel off. Right-click: its menu.") : s.problem)
+                .mappable(s.id + MidiMap.mute)          // v96
         }
         .padding(.vertical, 10).noted(s.id, "strip").coordinateSpace(name: "strip").frame(width: width).background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))
         .overlay(alignment: .top) { if !s.problem.isEmpty { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(K.hot).padding(2).help(s.problem) } }
@@ -252,10 +255,11 @@ struct Root: View {
     @ObservedObject var skins = SkinStore.shared
     @ObservedObject var m = Mixer.shared
     @ObservedObject var split = SplitStore.shared
+    @ObservedObject var midi = MidiMap.shared              // v98: in map mode the list stands left of the strips
     var body: some View {
         GeometryReader { g in
             let open = m.drawerOpen
-            let mix = open ? Split.mixer(wish: split.wish, window: g.size.width) : g.size.width
+            let mix = open ? max(Split.mixer(wish: split.wish, window: g.size.width), midi.mode ? Split.minMixer + MidiList.width : 0) : g.size.width
             HStack(spacing: 0) {
                 main.frame(width: mix)
                 if open {
@@ -265,6 +269,7 @@ struct Root: View {
             }.frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         }.id(skins.id).background(SkinBackdrop()).foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark)
         .onChange(of: m.drawerOpen) { _ in DispatchQueue.main.async { m.makeRoom() } }
+        .onChange(of: midi.mode) { on in DispatchQueue.main.async { midi.room(on) } }
     }
     // the header in four groups (v18), each laid out at its full width
     var title: some View {
@@ -276,6 +281,7 @@ struct Root: View {
                     .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
             }.buttonStyle(.plain).focusEffectDisabled().pressHover().help("Reset: every app fader to 0 dB (no gain, no cut) and un-muted")
                 .accessibilityLabel("Reset all faders").accessibilityIdentifier("reset")
+            .mappable(MidiMap.reset)                     // v100
             // v17 (Marko, 12.12.2026: "you don't write the full name ... Just first letters, three letters"): AAM
             HStack(spacing: 6) {
                 Text("---").font(K.cond(14)).foregroundStyle(K.accent.opacity(0.8)).tracking(0.5)
@@ -290,12 +296,15 @@ struct Root: View {
     }
     var levels: some View {
         HStack(spacing: 12) {
-            KnobArc(frac: Double(m.duckDepth + 60) / 57)
-            Text("DUCK DEPTH").font(K.cond(12)).tracking(0.5).foregroundStyle(K.dim)
-            Stepper(value: Binding(get: { m.duckDepth }, set: { m.setDuckDepth($0) }), in: -60 ... -3, step: 3) {
-                Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
-                    .accessibilityIdentifier("duck-depth").accessibilityValue("\(Int(m.duckDepth)) dB")
-            }
+            HStack(spacing: 12) {
+                KnobArc(frac: Double(m.duckDepth + 60) / 57)
+                Text("DUCK DEPTH").font(K.cond(12)).tracking(0.5).foregroundStyle(K.dim).noted(MidiMap.duckDepth, "label")
+                Stepper(value: Binding(get: { m.duckDepth }, set: { m.setDuckDepth($0) }), in: -60 ... -3, step: 3) {
+                    Text("\(Int(m.duckDepth)) dB").font(K.val(15)).foregroundStyle(K.accent)
+                        .accessibilityIdentifier("duck-depth").accessibilityValue("\(Int(m.duckDepth)) dB").noted(MidiMap.duckDepth, "value")
+                }
+            }.mappable(MidiMap.duckDepth)                 // v100
+            .coordinateSpace(name: "strip")               // v107: label, value and MIDI number in one space, GET /ui duck_boxes
             DefaultInRateMenu()                // v73: the rate of the Mac's input, the mirror of the output's
             DefaultInMenu()
             DefaultOutMenu()
@@ -305,12 +314,14 @@ struct Root: View {
     /// v61 (Marko, 25.12.2026: "I do not want to see that in my UI, front UI, only hidden in the settings"): under the gear
     @ViewBuilder var actions: some View {
         Button("Close other audio processing…") { ProcessingWindow.shared.show() }.controlSize(.small).help("Lists the other apps and helpers that process sound; tick the ones to close")
-        Button("Test duck") { if m.duckDb < 0 { m.unduck() } else { m.duck(db: nil, exceptPids: [], exceptNames: [], seconds: 5) } }.controlSize(.small)
+        Button(midi.mode ? "Test duck: map it" + (midi.map[MidiMap.duck].map { " (\($0.text))" } ?? "") : "Test duck") { if midi.mode { midi.select(MidiMap.duck) } else { m.testDuck() } }
+            .controlSize(.small).tint(midi.mode && midi.selected == MidiMap.duck ? midiOn : nil).accessibilityIdentifier("test-duck")
     }
     var icons: some View {
         HStack(spacing: 8) {
             HeadIcon(symbol: "sidebar.right", tint: m.drawerOpen ? K.accent : .white,
                      help: "Plugin panel: Mantra PatchWork and the plugin you work on", id: "drawer") { m.drawerOpen.toggle() }
+            MidiButton()                                // v95
             TopButton()
             SkinButton()
             GearButton { Button("Check for an update") { Updater.checkAtStart(delay: 0, manual: true) }; Divider(); actions; Divider(); RateHelper() }.pressHover()
@@ -340,6 +351,8 @@ struct Root: View {
             // v46 (Marko, 15.12.2026: "make all the faders resizable. If I'm resizing in any direction my UI, the faders should
             // fit the available space"): the strips take the window's height (faders grow and shrink with it, down to 260 pt, below
             // that the area scrolls) and share its width (each strip from 112 to 220 pt; narrower than that, the apps scroll sideways)
+            HStack(spacing: 0) {
+            if midi.mode { MidiList().frame(width: MidiList.width) }       // v98
             GeometryReader { g in
                 let (w, over) = Split.strips(m.front.count, mixer: g.size.width)
                 let high = Split.high(view: g.size.height, rows: m.rackRows, over: over)
@@ -358,6 +371,8 @@ struct Root: View {
                     .background(Color.black.opacity(0.001).onTapGesture { Selection.shared.clear() })   // v47: a click on empty space clears
                 }
             }.frame(maxHeight: .infinity)
+            }
+            if midi.mode { MidiLine() }
         }
         .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).frame(minWidth: 520, minHeight: 300, alignment: .top)
         .background(Mark(part: .mixer))                       // v64: right-click anywhere here = the menu (Hide.swift)
@@ -397,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         E16Theme.accent = { K.accent }; E16Theme.dim = { K.dim }; E16Theme.hot = { K.hot }; E16Theme.meter = { K.meterBar }
         E16Theme.panelBG = { AnyShapeStyle(K.bg) }; E16Theme.ink = { K.ink }
-        E16Link.migrate(); E16Hub.shared.start(app: APP_NAME); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); UpdateLine.shared.start(); Updater.checkAtStart(); E16Link.shared.start()
+        E16Link.migrate(); E16Hub.shared.start(app: APP_NAME); Master.shared.start(); Mixer.shared.start(); Api.shared.start(); UpdateLine.shared.start(); Updater.checkAtStart(); MidiMap.shared.start(); E16Link.shared.start()
         // the mixer in the menu bar (Marko, 12.12.2026: "the icon for the menu bar ... very similar as SoundSource"), and since
         // v17 detachable into its own window (Detach.swift)
         Shell.shared.start()
@@ -458,8 +473,8 @@ struct MasterStrip: View {
             HStack(spacing: 5) {
                 MeterPair(lv: ms.levels).noted(Master.id, "meter").padding(.vertical, 17)
                     .help("The loudest app after its fader: what this mixer hands the output, before the system volume")
-                Fader(db: Binding(get: { ms.live.v }, set: { ms.set(db: $0) }), tint: tint, live: ms.live).frame(width: 66)
-                    .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35).noted(Master.id, "fader")
+                Fader(db: Binding(get: { ms.live.v }, set: { ms.set(db: $0) }), tint: tint, live: ms.live, noteAs: Master.id).frame(width: 66)
+                    .allowsHitTesting(ms.settable).opacity(ms.settable ? 1 : 0.35).noted(Master.id, "fader").mappable(Master.id)
             }.frame(maxHeight: .infinity)
             // v26: the same fixed place also says when another app changes the volume while MASTER moves (no layout shift)
             Text(!ms.settable ? "No volume on this device" : (ms.warning.isEmpty ? " " : ms.warning)).font(.system(size: 9, weight: .medium)).foregroundStyle(K.hot)
@@ -474,6 +489,7 @@ struct MasterStrip: View {
                 .background(Mark(part: .name, id: Master.id, colour: { picking = true }))
                 .popover(isPresented: $picking, arrowEdge: .bottom) { ColourPicker(id: Master.id, name: "MASTER") }
                 .help(ms.mute ? "MASTER: the Mac is muted. Click to un-mute. Right-click: its menu." : "MASTER: the Mac's volume (the same as the volume keys). Click to mute the Mac. Right-click: its menu.")
+                .mappable(Master.id + MidiMap.mute)     // v96
         }
         .padding(.vertical, 10).noted(Master.id, "strip").coordinateSpace(name: "strip").frame(width: 112)
         .background(K.stripFill, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).fill(K.glow).allowsHitTesting(false)).overlay(RoundedRectangle(cornerRadius: 10).stroke(K.line, lineWidth: 1))

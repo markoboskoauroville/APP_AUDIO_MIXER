@@ -177,7 +177,7 @@ private struct ChooserField: NSViewRepresentable {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in              // the popover is on the screen by then: the cursor goes into the box
                 guard let self, let w = self.window else { return }
-                if !Bench.on { w.makeKey() }
+                if !Bench.apart { w.makeKey() }
                 w.makeFirstResponder(self)
             }
         }

@@ -96,7 +96,7 @@ final class E16Link: ObservableObject {
         if on { connect() }
     }
     func connect() {
-        guard on, port == nil, !connecting, yieldedTo == nil else { return }
+        guard !Bench.on, on, port == nil, !connecting, yieldedTo == nil else { return }      // v105: the bench follows the owner, never opens the device
         if let other = E16Link.otherOwner() { yieldedTo = other; state = "given to " + other; return }
         connecting = true
         DispatchQueue.global().async {
@@ -146,6 +146,9 @@ final class E16Link: ObservableObject {
             let s = strips[i]
             labels.append(String(s.name.replacingOccurrences(of: " ", with: "").prefix(4)))
             rings.append(ring(s.mute ? grey : m.rgb7(s.id), Double(Fader.pos(m.glideTarget(s)))))      // v49: the target, at once
+        }
+        for x in MidiMap.shared.onE16 {                                                             // v105: a mapped knob shows its control
+            labels[x.knob] = x.label; rings[x.knob] = x.label.isEmpty ? Ring(r: 0, g: 0, b: 0, amount: 0) : ring(x.grey ? grey : m.rgb7(x.colour), x.amount)
         }
         return Look(name: "mixer", title: E16Tag.title("AUDIO MIXER", app: APP_NAME), labels: labels, rings: rings)   // v44: AAM in the right corner
     }
@@ -210,6 +213,7 @@ final class E16Link: ObservableObject {
         E16Link.rawLog.append((t0, b)); if E16Link.rawLog.count > 400 { E16Link.rawLog.removeFirst(E16Link.rawLog.count - 400) }
         guard on, yieldedTo == nil || test, b.count >= 3 else { return }
         defer { pushRings(test: test) }
+        if yieldedTo == nil, MidiMap.shared.heardE16(b, fine: shift) { return }                  // v105: a mapping wins over the fixed job
         let m = Mixer.shared
         let kind = b[0] & 0xF0
         if kind == 0xB0, (1...16).contains(Int(b[1])) {                                     // a turn, relative

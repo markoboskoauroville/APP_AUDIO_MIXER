@@ -53,7 +53,7 @@ final class Api {
                     return
                 }
                 DispatchQueue.main.async {
-                    let (code, ctype, body) = self.route(r)
+                    let (code, ctype, body) = Front.during(!r.path.hasPrefix("/bench/")) { self.route(r) }      // v94: a bench call is a hand
                     var head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
                     head += ""
                     var out = Data(head.utf8); out.append(body)
@@ -141,6 +141,9 @@ final class Api {
         }
         let pop = NSApp.windows.last { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         return ["buttons": ["front": DrawnButtons.of(Shell.shared.window), "gear": DrawnButtons.of(pop), "menus": DrawnButtons.menus(Shell.shared.window)],   // v61
+                "duck_boxes": RackSizes.header(MidiMap.duckDepth),                                      // v107
+                "fader_boxes": RackSizes.at.keys.filter { RackSizes.at[$0]?["fader"] != nil }.reduce(into: [String: Any]()) { $0[$1] = RackSizes.header($1) },      // v109
+                "card_boxes": (m.panelStrip.map { s in s.fx.indices.map { RackSizes.header("card." + s.id + MidiMap.fx + String($0)) } }) ?? [],      // v108
                 "latency": Latency.shared.drawn,                                                                   // v71
                 "latency_text": Latency.shared.drawnReadout,                                                       // v89
                 "hairline": [-20, -8, -1].map { HairlineScale.rgb($0) },                                           // v90: the level line's colours
@@ -177,13 +180,15 @@ final class Api {
                          "POST /reset": "every app fader to 0 dB and un-muted (v32); MASTER, duck, outputs, colours and racks stay",
                          "POST /unduck": "the apps come back",
                          "GET /effects": "every Audio Unit effect on this Mac",
-                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: place, x, y, minimized} (its own window, frame in GET /ui windows, v75) or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} (bypass = off: the plug-in sleeps, it is not rendered and gives its render resources back; asleep, latency in frames and wake_ms stand in GET /apps fx, how often each was rendered in rack renders, v86; while the whole rack is out it turns this one on alone, the others off, and the rack comes in, v87) or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  refused and nothing changed: an unknown do or a missing field 400, an index with no plug-in 404 (v77)  the rack of one app; window / close = the plugin's own floating window (v53); snapshot = a picture named Snapshot N (v50)",
+                         "POST /fx": "{app, add?: effect name, window?: true (as from a slot)} or {app, index, do: place, x, y, minimized} (its own window, frame in GET /ui windows, v75) or {app, index, do: window|close|open|toggle|bypass|remove|up|down|snapshot|recall, name?} (bypass = off: the plug-in sleeps, it is not rendered and gives its render resources back; asleep, latency in frames and wake_ms stand in GET /apps fx, how often each was rendered in rack renders, v86; while the whole rack is out it turns this one on alone, the others off, and the rack comes in, v87) or {app, index, do: sidechain, from: strip name | none} (v56, only a plugin with sidechain_able) or {app, index, do: snapshot_rename (name, to) | snapshot_update (name: the present settings into it) | snapshot_delete (name) | snapshot_undo (the last update or delete)} (v74) or {app, do: undo} (within 8 s)  refused and nothing changed: an unknown do or a missing field 400, an index with no plug-in 404 (v77)  the rack of one app; window / close = the plugin's own floating window (v53), over the other windows, the app in front stays in front (v94); snapshot = a picture named Snapshot N (v50)",
                          "POST /rack": "{app: name, id or master, bypass?: bool, fader?: pre | post}  bypass: the whole rack of a strip out of the sound or back in, every plug-in keeps its own bypass (v65), sleeps meanwhile (v86) and shows off in GET /ui (v87); fader: the whole rack before or after the strip's fader (v68)",
                          "GET /ui": "the divider, the strips' scroller and the plugin cards as they lie in the window (v50), the plugin windows (v53), the slots' colours (v54), the racks as drawn: slots from the fader up, heights of strip, fader and meter (v60), the In button (on, fill, works) and the arrow under the slots (v67), the open plug-in chooser: typed, marked (v58), shows: folders (nothing typed: folders = maker, count, open, plugins of the open one) or matches (typed: rows) (v81), the buttons drawn in the front window and under the open gear, the visible windows (v61)",
                          "POST /chooser": "{app: name, id or master: open the plug-in chooser at the empty slot of this strip, alone in its call} or, in the open one, {typed?: text in its search box, folder?: a maker whose folder opens, \"\" = all closed} or {shown: false}; it stands in GET /ui chooser, a plug-in is added with POST /fx (v81)",
                          "GET /processing": "what else is processing the sound right now; window: the list is open, picked: ticked in it, done: what the last close did (v75)",
-                         "POST /processing/window": "{shown?: bool, picked?: [ids]}  open or close the list of other audio processing (the button under the gear); picked = ticked in it (v75)",
+                         "POST /processing/window": "{shown?: bool, picked?: [ids]}  open or close the list of other audio processing (the button under the gear); picked = ticked in it (v75); the app in front stays in front (v94)",
                          "POST /processing/close": "{ids: [ids of GET /processing]}  close only these, as Close selected does (v75)",
+                         "GET /midi": "the MIDI map (v95): mode, selected, mappings [{control, name, path, what, channel, cc or note, a fader and a plug-in's parameter also min, max, unit; a knob of the OXI E16 has e16 and push instead of channel and cc, v105}], sources (every MIDI source but the OXI E16), last (the last Control Change)",
+                         "POST /midi": "{do: mode, on: bool} the MIDI button | {do: select, control: name, id, master or none} in map mode: the next Control Change is memorized for it | {do: map, control, channel: 1 ... 16, cc: 0 ... 127} without a controller | {do: map, control, e16: 1 ... 16, push?: true for a button} a knob of the OXI E16: while the mixer holds it the mapping wins over the knob's fixed job, v105 | {do: unmap, control} | {do: range, control, min?, max?: -60 ... 12 dB or \"-inf\"} a fader's mapping, v99, or a plug-in parameter's in its own unit and range (GET /fx/params), v102 | {do: invert, control} | {do: takeover, mode: none, pickup or scaling} what an absolute knob does where it does not stand, v103 | {do: kind, control, kind: absolute, signed, signed2, binoffset or twos} (also kind in do: map) Live's relative modes for endless encoders, v104 | {do: clear}  0 ... 127 moves the fader or parameter from Min to Max (its whole way when not set); kept per app (v95)",
                          "POST /select": "{app: name, id, master or none}  the strip that the arrows and the wheel move; GET /ui has selected (v75)",
                          "POST /ui": "{panel?: name, id or master: whose rack is shown; strips_at?, rack_at?: points from the start, at in GET /ui strips and rack, alone in their call (v75); mixer_width?: points, fit_strips?: true, drawer?: bool}  the divider and the plugin side (v50)",
                          "POST /takeover": "close all other audio processing (SoundSource and the like), this mixer alone controls the output",
@@ -195,7 +200,7 @@ final class Api {
                          "GET /e16/latency": "turn -> main thread -> fader moving -> fader there -> ring sent: median / p95 / max ms, and the fader's step sequence (v49)",
                          "POST /e16/latency/reset": "forget the measured turns (v49)",
                          "POST /colour": "{app (or \"master\"), rgb?: [r, g, b] 0-127, default?: true}  a channel's colour, kept per app",
-                         "POST /window": "{shown?, top?, minimized?, settings?: bool; x, y and / or w, h: points}  x, y: the lower left corner on the screens, w, h: the whole window (its upper left corner stays), frame in GET /status; settings: the gear open or closed (v75). The mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all"])
+                         "POST /window": "{shown?, top?, minimized?, settings?: bool; x, y and / or w, h: points}  x, y: the lower left corner on the screens, w, h: the whole window (its upper left corner stays), frame in GET /status; settings: the gear open or closed (v75). The mixer's window open or put away (v50: there is no attached panel any more); TOP keeps it above all; shown: true puts it over the other windows, the app in front stays in front (v94)"])
         case ("GET", "/apps"): return json(["apps": m.strips.map(strip)])
         case ("GET", "/rates"):
             func one(_ d: OutDev) -> [String: Any] {
@@ -222,7 +227,7 @@ final class Api {
         case ("GET", "/status"):
             return json(["ok": true, "version": VERSION, "duck_db": Double(m.duckDb), "duck_depth": Double(m.duckDepth), "skin": SkinStore.shared.id.rawValue, "update": updateState(), "permission": m.permission, "conflict": m.conflict, "strips": m.strips.count,
                          "window": ["shown": Shell.shared.shown, "top": Shell.shared.onTop, "frame": Shell.shared.window.map { NSStringFromRect($0.frame) } ?? "", "minimized": Shell.shared.window?.isMiniaturized ?? false, "settings": GearState.shown] as [String: Any],
-                         "latency": Latency.shared.short, "master": Master.shared.json, "e16": e16Summary(), "push": Push.shared.json, "input_level": InputLevel.shared.json,
+                         "latency": Latency.shared.short, "master": Master.shared.json, "e16": e16Summary(), "midi": MidiMap.shared.short, "push": Push.shared.json, "input_level": InputLevel.shared.json,
                          "right_clicks": ["seen": RightClickView.seen, "by_monitor": RightClickView.byMonitor, "by_hit": RightClickView.byHit, "menus": StripMenu.opened],
                          "hidden": ["shown": m.showHidden, "ids": m.hidden.sorted()] as [String: Any]])
         case ("POST", "/master"):
@@ -297,6 +302,8 @@ final class Api {
             return json(["ok": true, "app": id, "colour": m.rgb7(id), "colour_custom": m.custom(id)])
         case ("POST", "/window"):
             return windowRoute(r.body)
+        case ("GET", "/midi"): return json(MidiMap.shared.json)       // v95
+        case ("POST", "/midi"): return midiRoute(r.body)
         case ("POST", "/select"): return selectRoute(r.body)          // v75
         case ("POST", "/set"):
             guard let q = r.body["app"] as? String, let s = m.find(q) else { return fail("no such app; GET /apps lists them", 404) }
@@ -364,6 +371,7 @@ final class Api {
             return json(["ok": true, "quitting": true])
         case ("POST", "/unduck"): m.unduck(); return json(["ok": true, "duck_db": 0])
         case ("GET", "/effects"): return json(["effects": Mixer.fxList.map { ["name": $0.name, "maker": $0.manufacturerName] }])
+        case ("GET", "/fx/params"): return paramsRoute(r.query)       // v101
         case ("POST", "/fx"):
             guard let q = r.body["app"] as? String, let s = (q.lowercased() == Master.id ? m.masterRack : m.find(q)) else { return fail("no such app; GET /apps lists them", 404) }
             // v77 (AAM-A5): a call that could do nothing is refused before anything is touched; do: undo is the only word without an index

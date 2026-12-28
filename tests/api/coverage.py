@@ -28,7 +28,7 @@ def until(f, s=6):
         if f(): return True
         time.sleep(0.1)
     return bool(f())
-def get(p): called.append('GET ' + p); return bench.call(p)
+def get(p): called.append('GET ' + p.split('?')[0]); return bench.call(p)
 def post(p, **b): called.append('POST ' + p); return bench.call(p, b)
 def app(n=A): return next(a for a in get('/apps')['apps'] if a['name'] == n)
 def fx(): return app()['fx']
@@ -234,6 +234,23 @@ def select():
     bench.call('/bench/key', {'code': 125}); moved = until(lambda: abs(app()['db'] + 10.5) < 0.01, 3)              # the arrow moves the fader that the route selected
     post('/hidden', app=B, hide=True); hid = no('/select', app=B); post('/hidden', app=B, hide=False)
     ok = ok and one('none', None); bench.call('/bench/key', {'code': 125}); time.sleep(0.5); return ok and bad and moved and hid and abs(app()['db'] + 10.5) < 0.01 and one(None, None)
+def midi_map():                                  # v95: with the controller itself: tests/midi
+    ok = post('/midi', do='map', control=A, channel=2, cc=30).get('ok') is True
+    ok = ok and [(m['control'], m['channel'], m['cc']) for m in get('/midi')['mappings']] == [(ID, 2, 30)]
+    ok = ok and post('/midi', do='map', control=A, e16=16).get('ok') is True and [(m['e16'], m['push']) for m in get('/midi')['mappings']] == [(16, False)]      # v105
+    return ok and post('/midi', do='map', control=A, channel=2, cc=30).get('ok') is True
+def midi_rows():                                 # v98: by hand, with Delete: tests/midi/test_mm4.py
+    post('/midi', do='mode', on=True); post('/midi', do='map', control=A, channel=2, cc=30); ok = post('/midi', do='rows', controls=[ID]).get('ok') is True and get('/midi')['rows'] == [ID]
+    post('/midi', do='mode', on=False); return ok and get('/midi')['rows'] == [] and no('/midi', do='rows', controls=[ID])
+def midi_sort():
+    ok = post('/midi', do='sort', by='path', up=False).get('ok') is True and get('/midi')['sort'] == {'by': 'path', 'up': False}
+    return post('/midi', do='sort', by='control', up=True).get('ok') is True and ok
+def midi_kind():                                 # v104: leaves no mapping behind, midi-unmap counts them
+    post('/midi', do='map', control='duckdepth', channel=1, cc=60); seen = lambda: next(m['kind'] for m in get('/midi')['mappings'] if m['control'] == 'duckdepth')
+    ok = both(lambda v: post('/midi', do='kind', control='duckdepth', kind=v), seen, ('twos', 'absolute')); post('/midi', do='unmap', control='duckdepth'); return ok
+def midi_select():
+    post('/midi', do='mode', on=True); ok = post('/midi', do='select', control=A).get('ok') is True and get('/midi')['selected'] == ID; post('/midi', do='mode', on=False)
+    return ok and no('/midi', do='select', control=A)
 def panel():
     def one(n): return post('/ui', panel=n).get('ok') is True and until(lambda: ui()['app'] == n and ui()['drawer'], 3)
     post('/ui', drawer=False); ok = one(B) and kept('panelStrip') == app(B)['id'] and one('MASTER')
@@ -308,13 +325,19 @@ CHECKS = {
     'strip-in-rate': own_rate,
     'drawer': yes(lambda v: {'drawer': v}, '/ui', lambda: ui()['drawer']), 'split': lambda: both(lambda v: post('/ui', mixer_width=v), lambda: ui()['wish'], (420, 500)), 'split-fit': fit,
     'proc-window': list_open, 'proc-window-close': list_close, 'proc-close': proc_close,
-    'win-move': move, 'win-size': size, 'win-min': small, 'gear': gear, 'select': select, 'panel-app': panel, 'scroll-strips': scroll_strips,
+    'win-move': move, 'win-size': size, 'win-min': small, 'gear': gear, 'select': select, 'midi-mode': yes(lambda v: {'do': 'mode', 'on': v}, '/midi', lambda: get('/midi')['mode']), 'midi-select': midi_select, 'midi-rows': midi_rows, 'midi-sort': midi_sort, 'midi-map': midi_map,
+    'midi-range': lambda: (post('/midi', do='map', control=A, channel=1, cc=21), both(lambda v: post('/midi', do='range', control=A, min=v), lambda: next(m['min'] for m in get('/midi')['mappings'] if m['what'] == 'Volume'), (-20, -60)))[1],
+    'midi-invert': lambda: (post('/midi', do='map', control=A, channel=1, cc=21), post('/midi', do='invert', control=A).get('ok') is True and next((m['min'], m['max']) for m in get('/midi')['mappings'] if m['what'] == 'Volume') == (12, -60))[1],
+    'midi-takeover': yes(lambda v: {'do': 'takeover', 'mode': 'pickup' if v else 'none'}, '/midi', lambda: get('/midi')['takeover'] == 'pickup'),
+    'midi-kind': midi_kind,
+    'midi-unmap': lambda: post('/midi', do='unmap', control=A).get('ok') is True and get('/midi')['mappings'] == [], 'panel-app': panel, 'scroll-strips': scroll_strips,
     'fader': lambda: both(lambda v: post('/set', app=A, db=v), lambda: app()['db'], (-20, 6)), 'fader-zero': lambda: both(lambda v: post('/set', app=A, db=v), lambda: app()['db'], (-20, 0)),
     'mute': yes(lambda v: {'app': A, 'mute': v}, '/set', lambda: app()['mute']), 'strip-out': out, 'colour': colour, 'colour-default': plain,
     'hide': yes(lambda v: {'app': ID, 'hide': v}, '/hidden', lambda: ID in get('/hidden')['hidden']), 'show-hidden': yes(lambda v: {'show': v}, '/hidden', lambda: get('/hidden')['shown']),
     'm-fader': lambda: both(lambda v: post('/master', db=v), lambda: round(st()['master']['db'], 1), (-12, 0)), 'm-mute': yes(lambda v: {'mute': v}, '/master', lambda: st()['master']['mute']),
     'fx-find': find, 'fx-folder': folder, 'fx-add': add, 'refusals': refusals, 'wrong-values': wrong_values,
     'fx-window': lambda: (do('window'), windows(1))[1], 'fx-window-close': lambda: (do('close'), windows(0))[1], 'fx-window-place': place,
+    'fx-params': lambda: (lambda p: len(p) > 0 and all(x['min'] <= x['value'] <= x['max'] for x in p))(get(f'/fx/params?app={ID}&index=0').get('params', [])),      # v101: moved by a knob: tests/midi/test_mm7.py
     'fx-bypass': lambda: both(lambda v: do('bypass'), lambda: fx()[0]['bypass'], (True, False)),
     'rack-in': yes(lambda v: {'app': ID, 'bypass': v}, '/rack', lambda: app()['rack_bypass']), 'rack-place': lambda: both(lambda v: post('/rack', app=ID, fader=v), lambda: app()['rack_fader'], ('post', 'pre')),
     'fx-toggle': lambda: (lambda a: both(lambda v: do('toggle'), lambda: fx()[0]['open'], (not a, a)))(fx()[0]['open']),

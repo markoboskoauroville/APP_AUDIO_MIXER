@@ -136,7 +136,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
         Shell.keepFrame(w); keepOpen(false)
         w.orderOut(nil)
         InputLevel.shared.shown(false); OutputLevel.shared.shown(false)                                 // nobody looks at the meter: the microphone is let go
-        if !Bench.on { NSApp.setActivationPolicy(.accessory) }
+        if !Bench.apart { NSApp.setActivationPolicy(.accessory) }
     }
 
     func setOnTop(_ on: Bool) {
@@ -149,12 +149,10 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
     func showWindow() {
         let w = makeWindow()
         keepOpen(true); InputLevel.shared.shown(true); OutputLevel.shared.shown(true)
-        if Bench.on { w.orderBack(nil); return }
+        if Bench.apart { w.orderBack(nil); return }
         w.level = onTop ? .floating : .normal
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-        if w.isMiniaturized { w.deminiaturize(nil) }
-        w.makeKeyAndOrderFront(nil)                                    // .moveToActiveSpace: it comes to him, he is not taken to it
-        NSApp.activate(ignoringOtherApps: true)
+        Front.show(w)                                                  // .moveToActiveSpace: it comes to him, he is not taken to it
         enforceOneTitle(); DispatchQueue.main.async { self.enforceOneTitle() }
     }
 
@@ -225,7 +223,7 @@ final class Shell: NSObject, ObservableObject, NSWindowDelegate {
     static func keepFrame(_ w: NSWindow) { UserDefaults.standard.set(NSStringFromRect(w.frame), forKey: "windowFrame") }
     /// v39: never smaller than this (the header, a pinned second row and two whole strips); the bug of v38 was a 361x299 window
     /// v50: with the plugin side open, both sides at their minimum
-    static var minContent: NSSize { NSSize(width: Split.minWindow(sideOpen: Mixer.shared.drawerOpen), height: 440) }
+    static var minContent: NSSize { NSSize(width: Split.minWindow(sideOpen: Mixer.shared.drawerOpen) + (MidiMap.shared.mode ? MidiList.width : 0), height: 440) }
     /// a window whose frame is too small, or that no screen shows, opens at a good default size on a screen (all strips if they fit)
     static func sanitize(_ w: NSWindow) {
         w.contentMinSize = minContent

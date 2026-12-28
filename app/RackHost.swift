@@ -34,16 +34,22 @@ struct Stripe: View {
     @ObservedObject var u: FXUnit
     @ObservedObject var i: StripeInfo
     @ObservedObject var skins = SkinStore.shared
+    @ObservedObject var mm = MidiMap.shared
     var m: Mixer { Mixer.shared }
+    private var card: String { "card." + s.id + MidiMap.fx + String(i.n - 1) }      // DC1: where its order number, name and MIDI number are drawn
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
                 StripeIcon(symbol: u.open ? "chevron.down" : "chevron.right", tint: K.ink, size: 12, help: u.open ? "Close \(u.short)" : "Open \(u.short)") { m.toggleOpen(s, u) }
                     .accessibilityIdentifier("plugin-open")
                 StripeIcon(symbol: "power", tint: FXSlot.colour(OnOff.lamp(u)), size: 12, help: u.silent ? "Switch on" : "Bypass") { m.toggleBypass(s, u) }
+                    .mappable(s.id + MidiMap.fx + String(i.n - 1), tag: "midi-card.")          // v97
+                if mm.mode, let k = mm.map[s.id + MidiMap.fx + String(i.n - 1)] {      // v108: the MIDI number runs on past the power button: the order number and the name start after it
+                    Color.clear.frame(width: max(0, FXSlot.numberWidth(k.text) - 28), height: 1)
+                }
                 Button { m.toggleOpen(s, u) } label: { HStack(spacing: 6) {
-                    Text("\(i.n)").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.dim)
-                    Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.silent ? K.dim : K.ink).lineLimit(1).truncationMode(.tail)
+                    Text("\(i.n)").font(.system(size: 11).monospacedDigit()).foregroundStyle(K.dim).noted(card, "order")
+                    Text(u.short).font(.system(size: 13, weight: .semibold)).foregroundStyle(u.silent ? K.dim : K.ink).lineLimit(1).truncationMode(.tail).noted(card, "name")
                     Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()) }.buttonStyle(.plain).help(u.open ? "Close \(u.short)" : "Open \(u.short)")
                 if !i.compact { SnapControls(u: u).frame(width: 190) }
@@ -56,6 +62,7 @@ struct Stripe: View {
             if i.compact { SnapControls(u: u).padding(.horizontal, 2) }
         }
         .padding(.horizontal, 6).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(name: "strip")
         .foregroundStyle(K.ink).tint(K.accent).preferredColorScheme(.dark).id(skins.id)
     }
 }
