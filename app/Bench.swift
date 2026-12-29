@@ -108,6 +108,11 @@ enum Bench {
         for s in Mixer.shared.strips {
             if gone.contains(s.id) { continue }
             let level = still.contains(s.id) ? 0 : levels[s.id] ?? 0.1
+            if let k = s.dsp.rec {                                     // v110: what a tap would hand over
+                let into = tapped[0].mData!.assumingMemoryBound(to: Float.self)
+                for i in 0..<512 { let v = Float(level * sin(phase + Double(i) * 2 * .pi * 440 / 48000)); into[i * 2] = v; into[i * 2 + 1] = v }
+                RecordTap.write(k, tapped.unsafePointer, skip: 0)
+            }
             guard let c = s.dsp.chain else {
                 if hasRack.contains(s.id) { dry += 1 }
                 s.dsp.peakL = max(s.dsp.peakL, Float(level)); s.dsp.peakR = s.dsp.peakL          // v57: a strip without plugins has a meter too
@@ -196,6 +201,7 @@ enum Bench {
         case "/bench/rivals":                                      // v75: {names: programs of the test itself, aamrival...}: the only "other processing" the bench knows
             rivals = (b["names"] as? [String] ?? []).filter { $0.hasPrefix("aamrival") }.map { Rival(id: "daemon." + $0, name: $0, detail: "a test's own program", kind: .daemon($0)) }
             return ["ok": true]
+        case "/bench/record": Recorder.folder = URL(fileURLWithPath: b["folder"] as? String ?? NSTemporaryDirectory()); return ["ok": true, "folder": Recorder.folder.path]      // v110: a stand-in for ~/Music
         case "/bench/forward": forward = b["on"] as? Bool ?? false; return ["ok": true, "on": forward]        // v94
         case "/bench/owner": return ["ok": true, "file": E16Owner.file]        // v75: the bench's own E16 owner file
         case "/bench/light": return ["ok": true, "file": E16Light.file]        // v78: and its own light file

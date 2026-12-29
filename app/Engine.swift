@@ -30,6 +30,7 @@ final class DSP {
     var chain: FXChain?            // the app's effect rack (Rack.swift); nil = straight through
     var feed: BusFeed?             // v52: set while MASTER has plugins: the sound goes to the master bus (MasterBus.swift), not out
     var key: KeyRing?              // v56: set while a plugin on another strip listens to this one (Sidechain.swift)
+    var rec: KeyRing?              // v110: set while the channel is recorded (Record.swift)
     // v15, to see where a tap stops: how often the audio thread called, what it was handed, the loudest sample ever
     var calls = 0, inBufs = 0, inBytes = 0, outBufs = 0, outBytes = 0
     var rawPeak: Float = 0
@@ -58,6 +59,8 @@ final class Strip: ObservableObject, Identifiable {
     var meterL: Float = 0 { didSet { if levels.l != meterL { levels.l = meterL } } }
     var meterR: Float = 0 { didSet { if levels.r != meterR { levels.r = meterR } } }
     @Published var error = ""                   // the tap and its device (build)
+    @Published var recording = false            // v110: Record.swift
+    @Published var recordError = ""
     @Published var fxError = ""                 // v52: the rack (prepare); cleared by the next prepare that starts every plugin
     var rackRate: Double = 0                    // v52: the rate the plugins run at (0 = no rack); differs from `rate` when the rack converts
     var problem: String { [error, fxError].filter { !$0.isEmpty }.joined(separator: "; ") }   // the exclamation mark shows this
@@ -323,7 +326,7 @@ final class Mixer: ObservableObject {
     }
 
     /// no strip has sounded for ten seconds: a restart (an update) cuts nobody's music
-    var silent: Bool { !strips.contains { Date().timeIntervalSince($0.lastSound) < 10 } }
+    var silent: Bool { !Recorder.shared.any && !strips.contains { Date().timeIntervalSince($0.lastSound) < 10 } }
 
     func scan() {
         if Bench.on && Bench.look.isEmpty { Bench.outs(); return }            // v57: the bench never looks at a real app (until v56 POST /set {out} brought them in and tapped them)
@@ -385,6 +388,7 @@ final class Mixer: ObservableObject {
         }
         restored = true
         for s in strips { updateRateInfo(s, out) }
+        Recorder.shared.sweep()
         findPanel()
         MasterBus.shared.sync()
         syncKeys()
@@ -426,6 +430,7 @@ final class Mixer: ObservableObject {
         var rate = Float64(48000), rsz = UInt32(MemoryLayout<Float64>.size)
         var ra = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         if AudioObjectGetPropertyData(a, &ra, 0, nil, &rsz, &rate) != noErr || rate <= 0 { rate = 48000 }
+        Recorder.shared.rate(s, rate)               // v110
         if s.rate != rate { s.rate = rate; if !s.fx.isEmpty { prepare(s) } }
         let d = s.dsp
         d.inSkip = Self.inputBuffers(Self.device(uid: clockUID))      // v29: the tap's buffers come after the device's own inputs
@@ -444,6 +449,7 @@ final class Mixer: ObservableObject {
         let hz = rate
         st = AudioDeviceCreateIOProcIDWithBlock(&p, a, io) { _, inData, _, outData, outTime in
             d.watch.begin(outTime, outData); defer { d.watch.end(hz) }
+            if let k = d.rec { RecordTap.write(k, inData, skip: d.inSkip) }      // v110: before the rack, the fader and the mute
             let c = d.chain
             if let c = c { Mixer.renderFX(d, c, inData, outData) } else { Mixer.render(d, inData, outData) }
             if let k = d.key { KeyTap.write(k, c, inData, outData, skip: d.inSkip) }

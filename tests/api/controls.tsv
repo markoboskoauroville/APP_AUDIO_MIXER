@@ -84,7 +84,7 @@ Rack.swift	rack-in	button("In", i, Split.slot, "in", "rack-in.", s.rackOff ? "Th
 Rack.swift	rack-place	button(s.rackPost ? "POST" : "PRE", p, 34, "place", "rack-place.", s.rackPost ? "The rack stands after the fader. Click: before it" : "The rack stands before the fader. Click: after it", s.rackPost ? "post" : "pre") { Mixer.shared.setRackPost(s, !s.rackPost) }
 Rack.swift	fx-add	Button { choosing = true } label: {
 Rack.swift	fx-window fx-window-close	end("macwindow", ink: FXSlot.colour(p.windowInk), fill: u.floating ? K.accent : .clear,
-Rack.swift	fx-remove	end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) }
+Rack.swift	fx-remove	if number == nil { end("xmark", ink: ink, fill: .clear, help: "Remove \(u.short)") { Mixer.shared.removeEffect(s, u) } }
 Rack.swift	fx-window fx-remove	Button(action: action) {
 Rack.swift	fx-remove fx-window	override func mouseDown(with e: NSEvent) { if e.modifierFlags.contains(.control) { popMenu() } }
 Rack.swift	fx-bypass fx-window	override func mouseUp(with e: NSEvent) {
@@ -104,6 +104,7 @@ Rates.swift	in-rate out-rate strip-in-rate	Button { if let p = pick { p(r) } els
 Rates.swift	out-rate	Menu { RateItems(uid: m.defaultOut, also: true); if !m.rateLine.isEmpty { Text(m.rateLine) } } label: {
 Rates.swift	in-rate	Menu { RateItems(uid: i.def, also: true); if !m.rateLine.isEmpty { Text(m.rateLine) } } label: {
 Rates.swift	strip-in-rate out-rate	Menu {
+Record.swift	record	Button { if s.recording { Recorder.shared.stop(s) } else if let why = Recorder.shared.start(s) { s.recordError = why } } label: {
 Select.swift	fader m-fader	case 126: if e.modifierFlags.contains(.shift) { self.jump(sel, up: true) } else { self.nudge(sel, 0.5) }; return nil     // up
 Select.swift	fader m-fader	case 125: if e.modifierFlags.contains(.shift) { self.jump(sel, up: false) } else { self.nudge(sel, -0.5) }; return nil   // down
 Select.swift	select	case 53: self.clear(); return nil                                                    // escape

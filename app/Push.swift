@@ -108,7 +108,7 @@ final class Push {
     }
     private func strip(_ s: Strip) -> [String: Any] {
         let m = Mixer.shared
-        return ["id": s.id, "name": s.name, "db": Push.r2(s.db), "mute": s.mute, "sounding": s.sounding, "ducked": m.ducked(s), "error": s.problem,
+        return ["id": s.id, "name": s.name, "db": Push.r2(s.db), "mute": s.mute, "recording": s.recording, "sounding": s.sounding, "ducked": m.ducked(s), "error": s.problem,
                 "out": s.outUID.isEmpty ? "default" : m.outName(s.outUID), "out_uid": s.outUID, "colour": m.rgb7(s.id), "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre", "fx": Push.fx(s)]
     }
     private func master() -> [String: Any] {

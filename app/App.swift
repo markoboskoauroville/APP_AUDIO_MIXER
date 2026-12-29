@@ -6,7 +6,7 @@ import SwiftUI
 import AppKit
 import QuartzCore
 
-let VERSION = 109
+let VERSION = 110
 let APP_NAME = "Application Audio Mixer (Mantra)"
 
 struct K {
@@ -227,7 +227,10 @@ struct StripView: View {
                 MeterPair(lv: s.levels).noted(s.id, "meter").padding(.vertical, 17)
                 Fader(db: Binding(get: { s.db }, set: { m.stopGlide(s); m.set(s, db: $0) }), tint: tint, live: s.live, noteAs: s.id).frame(width: 66).noted(s.id, "fader").mappable(s.id)
             }.frame(maxHeight: .infinity)
-            Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(0.5).foregroundStyle(K.accent)
+            VStack(spacing: 1) {
+                Text(m.ducked(s) ? "DUCKED" : " ").font(K.cond(11)).tracking(0.5).foregroundStyle(K.accent)
+                RecordButton(s: s).noted(s.id, "record")            // v110
+            }
             // v10 (Marko, 12.12.2026): the name tile is the channel's on/off button, as the track button in Ableton Live:
             // a click greys it out and the channel is silent; a click again brings it back.
             // v21: a right click on the name tile chooses the channel's colour (the E16's colours), kept for this app
@@ -422,7 +425,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hasVisibleWindows { Shell.shared.showWindow() }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { if Bench.on { Mixer.shared.flushSaves(); Mixer.shared.saveAllRacks(); return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
+    func applicationWillTerminate(_ n: Notification) { Recorder.shared.stopAll(); if Bench.on { Mixer.shared.flushSaves(); Mixer.shared.saveAllRacks(); return }; Shell.shared.willQuit(); Mixer.shared.flushSaves(); E16Link.shared.disconnect(); E16Hub.shared.releaseAtQuit(); Mixer.shared.saveAllRacks(); Mixer.shared.teardownAll() }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { false }
 }
 

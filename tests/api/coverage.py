@@ -7,7 +7,7 @@
 import glob, json, os, plistlib, re, shutil, subprocess, sys, tempfile, time, urllib.request
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'); sys.path.insert(0, ROOT + '/tools')
 import bench
-CONTROL = re.compile(r'''\bButton(\(| \{)|\bMenu \{|Toggle\(|TextField\("|Picker\("|Stepper\(|[tT]apGesture|DragGesture|KeyMenuItem\(|NSMenuItem\(title|func (mouseDown|mouseDragged|mouseUp|rightMouseDown|scrollWheel)|#selector\(NSResponder|onSubmit|onExitCommand|case (126|125|53):|StripeIcon\(|HeadIcon\(|LightButton\(name|RightClick \{|Swatch\(c|[^.]button\("|button\(s\.|  end\("|performDrag|sendAction|clickCount|styleMask|\("(Remove|Show mixer)|\.on(Drag|Drop)\b|dropDestination|draggable\(|NSDraggingSource|Slider\(''')
+CONTROL = re.compile(r'''\bButton(\(| \{)|\bMenu \{|Toggle\(|TextField\("|Picker\("|Stepper\(|[tT]apGesture|DragGesture|KeyMenuItem\(|NSMenuItem\(title|func (mouseDown|mouseDragged|mouseUp|rightMouseDown|scrollWheel)|#selector\(NSResponder|onSubmit|onExitCommand|case (126|125|53):|StripeIcon\(|HeadIcon\(|LightButton\(name|RightClick \{|Swatch\(c|[^.]button\("|button\(s\.|(  |\{ )end\("|performDrag|sendAction|clickCount|styleMask|\("(Remove|Show mixer)|\.on(Drag|Drop)\b|dropDestination|draggable\(|NSDraggingSource|Slider\(''')
 A, B, ID, IN, OUT = 'Google Chrome', 'djay Pro', 'bench.0', 'BlackHole 2ch', 'BlackHole 16ch'
 fails, called = [], []
 def controls():
@@ -50,6 +50,10 @@ def rate(key, dev, at):
 def dev(n, k): return next(d['rate'] for d in get('/rates')[k] if d['name'] == n)
 def own_rate():                                  # the rate it has already, so nothing moves when his output is a BlackHole
     n = app()['rates']['plays_into']; r = post('/rate', app=ID, rate=dev(n, 'devices')); return refused(r) or ('BlackHole' in n and r.get('ok') is True)
+def record():                                    # into a folder of the test, never his Music
+    d = tempfile.mkdtemp(); post('/bench/record', folder=d)
+    try: return both(lambda v: post('/record', app=A, on=v), lambda: app()['recording'], (True, False)) and get('/record')['last']['file'].startswith(d) and len(os.listdir(d)) == 1
+    finally: shutil.rmtree(d, ignore_errors=True)
 def light(k):                                    # one file for every app and the real E16: only what stands there is written
     e = get('/e16'); post('/e16', **{x: e[x] for x in ('brightness', 'screen', 'leds_muted')}); return get('/e16')[k] == e[k]
 def add():
@@ -332,7 +336,7 @@ CHECKS = {
     'midi-kind': midi_kind,
     'midi-unmap': lambda: post('/midi', do='unmap', control=A).get('ok') is True and get('/midi')['mappings'] == [], 'panel-app': panel, 'scroll-strips': scroll_strips,
     'fader': lambda: both(lambda v: post('/set', app=A, db=v), lambda: app()['db'], (-20, 6)), 'fader-zero': lambda: both(lambda v: post('/set', app=A, db=v), lambda: app()['db'], (-20, 0)),
-    'mute': yes(lambda v: {'app': A, 'mute': v}, '/set', lambda: app()['mute']), 'strip-out': out, 'colour': colour, 'colour-default': plain,
+    'mute': yes(lambda v: {'app': A, 'mute': v}, '/set', lambda: app()['mute']), 'record': record, 'strip-out': out, 'colour': colour, 'colour-default': plain,
     'hide': yes(lambda v: {'app': ID, 'hide': v}, '/hidden', lambda: ID in get('/hidden')['hidden']), 'show-hidden': yes(lambda v: {'show': v}, '/hidden', lambda: get('/hidden')['shown']),
     'm-fader': lambda: both(lambda v: post('/master', db=v), lambda: round(st()['master']['db'], 1), (-12, 0)), 'm-mute': yes(lambda v: {'mute': v}, '/master', lambda: st()['master']['mute']),
     'fx-find': find, 'fx-folder': folder, 'fx-add': add, 'refusals': refusals, 'wrong-values': wrong_values,

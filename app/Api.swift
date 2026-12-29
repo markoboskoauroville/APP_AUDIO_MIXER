@@ -94,7 +94,7 @@ final class Api {
 
     private func strip(_ s: Strip) -> [String: Any] {
         let m = Mixer.shared
-        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "hidden": m.hidden.contains(s.id), "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
+        return ["id": s.id, "name": s.name, "db": Double(s.db), "mute": s.mute, "recording": s.recording, "record_error": s.recordError, "hidden": m.hidden.contains(s.id), "sounding": s.sounding, "ducked": m.ducked(s), "icon": s.icon != nil,
                 "meter": [Double(s.meterL), Double(s.meterR)], "pids": s.pids.map { Int($0) }, "error": s.problem, "tap_error": s.error, "fx_error": s.fxError,
                 "fx": s.fx.map { (["name": $0.name, "bypass": $0.bypass, "open": $0.open, "window": $0.floating, "snapshot": $0.preset, "changed": $0.changed, "snapshots": $0.presetNames, "snapshot_undo": $0.undo?.text ?? ""] as [String: Any]).merging($0.keyJson) { a, _ in a } },
                 "colour": m.rgb7(s.id), "colour_custom": m.custom(s.id), "rack_bypass": s.rackOff, "rack_fader": s.rackPost ? "post" : "pre",
@@ -168,6 +168,8 @@ final class Api {
                          "GET /rates": "every output device: rate, the rates it offers, who else uses it; the Mac's default (v51); input = the Mac's default input the same way, inputs = every input device (v73)",
                          "POST /rate": "{input: name, uid or \"default\" (an input device, v73) | device?: name, uid or \"default\", app?: name (then the INPUT rate of that channel = the rate of the device it plays into), rate: 44100 ... 192000}  the answer is the rate the device reports afterwards (v51)",
                          "POST /set": "{app, db?, mute?}  app = name, part of the name, or bundle id; db -60 (-inf) ... +12",
+                         "GET /record": "what is being recorded now (app, file, seconds, rate, lost_frames), the folder, and the take that ended last (v110)",
+                         "POST /record": "{app, on: bool}  record a channel into a WAV in the root of the Music folder, named by the channel, the date and the time; taken before the plug-ins, the fader and the mute, so a muted channel records too. The answer names the file (v110)",
                          "GET /latency": "the latency setting (v71): mode, the block in frames, the blocks of the three modes; shown, shown_frames, shown_ms (v89): the readout behind High, the block the output device granted and how long one lasts at its rate; through_frames, through_ms (v91): how much later the sound is heard through the mixer, what the window shows after the slash, v92: the longest way sounding now; parts (v92): that way's app and its ms one by one: strip_ms, strip_plugins_ms, converter_ms, master_bus_ms (less than 0 when MASTER's bus is quicker than the strip's own output), master_plugins_ms, read = false while a part has not been read yet; since the last change or reset: dropouts (blocks that never came), late (blocks that took longer than they last), busiest (the largest share of a block the work took, 1 = all of it), per strip too",
                          "POST /latency": "{mode?: low | mid | high, reset?: true}  the block changes under the running sound, racks stay; reset = the counters to 0 (v71)",
                          "GET /hidden": "the ids of the strips hidden from the window (hidden is not muted), and whether they are shown now (v64)",
@@ -315,6 +317,8 @@ final class Api {
                 else if let d = Outs.find(o, in: m.outs) { m.setOut(s, uid: d.uid) } else { return fail("no such output; GET /outputs lists them", 404) }
             }
             return json(["ok": true, "app": strip(s)])
+        case ("GET", "/record"): return json(Recorder.shared.json)    // v110
+        case ("POST", "/record"): return recordRoute(r.body)
         case ("GET", "/latency"): return json(Latency.shared.json)
         case ("POST", "/latency"):                                  // v71
             let want = (r.body["mode"] as? String).flatMap { LatencyMode(rawValue: $0.lowercased()) }, reset = r.body["reset"] as? Bool == true
